@@ -55,6 +55,21 @@ EM_JS(int, bb_share_has, (uint32_t tb, uint32_t gen), {
         return s && s.mods.has((tb >>> 0) + gen * 4294967296) ? 1 : 0;
 });
 
+/* the member blocks of the shared region instantiate_wasm() just took (0 = it was a single block) */
+EM_JS(int, bb_share_take_members, (uint32_t ptr, int max), {
+        const s = Module.__bbShare, mt = s && s.lastMt;
+        if (!mt) {
+            return 0;
+        }
+        s.lastMt = null;
+        const n = Math.min(mt.length, max);
+        const v = new DataView(HEAP8.buffer);
+        for (var i = 0; i < n; i++) {
+            v.setUint32((ptr >>> 0) + i * 4, mt[i], true);
+        }
+        return n;
+});
+
 /* yield to this worker's event loop (receive posted modules): a MessageChannel round trip, not
  * emscripten_sleep's setTimeout (nested timers are clamped to >= 4 ms) */
 EM_ASYNC_JS(void, bb_yield_js, (), {
@@ -104,6 +119,7 @@ EM_JS(int, instantiate_wasm, (uint32_t key_tb, uint32_t gen, int share), {
             const e = s.mods.get(key);
             if (e) {
                 s.mods.delete(key); mod = e.m; helperIdx = e.h;
+                s.lastMt = e.mt || null;
                 s.used++;
             }
         }
@@ -189,17 +205,30 @@ __thread uint64_t bb_last_lookup_pc;
         e_->pc = bb_last_lookup_pc; \
     } while (0)
 
-EM_JS(int, instantiate_region, (uint32_t ptr, uint32_t len, uint32_t hptr, uint32_t hn), {
-        ptr >>>= 0; hptr >>>= 0; len >>>= 0; hn >>>= 0;     /* see instantiate_wasm: addresses above 2 GB */
+EM_JS(int, instantiate_region, (uint32_t ptr, uint32_t len, uint32_t hptr, uint32_t hn, uint32_t key_tb, uint32_t gen, int share, uint32_t mptr, uint32_t mn), {
+        ptr >>>= 0; hptr >>>= 0; len >>>= 0; hn >>>= 0; mptr >>>= 0;     /* see instantiate_wasm: addresses above 2 GB */
         const wasmBytes = HEAPU8.slice(ptr, ptr + len);
         const memory_v = new DataView(HEAP8.buffer);
         const helper = {};
+        const helperIdx = [];
         for (var i = 0; i < hn; i++) {
-            helper[i] = wasmTable.get(memory_v.getInt32(hptr + i * 4, true));
+            helperIdx.push(memory_v.getInt32(hptr + i * 4, true));
+            helper[i] = wasmTable.get(helperIdx[i]);
         }
         let inst;
         try {
             const mod = new WebAssembly.Module(wasmBytes);
+            /* share: a region is thread-independent code like a single block (per-vCPU state is reached
+             * through ctx and env at run time), so the other vCPUs instantiate this module for the
+             * same entry block instead of assembling and compiling their own copy */
+            const s = share ? Module.__bbShare : null;
+            if (s) {
+                const mt = [];
+                for (var j = 0; j < mn; j++) {
+                    mt.push(memory_v.getUint32(mptr + j * 4, true));     /* the region's member blocks */
+                }
+                try { s.bc.postMessage({ k: (key_tb >>> 0) + gen * 4294967296, m: mod, h: helperIdx, mt: mt, t: Date.now() }); s.posted++; } catch (e) {}
+            }
             inst = new WebAssembly.Instance(mod, { "env": { "buffer": wasmMemory, "table": wasmTable }, "helper": helper });
         } catch (e) {
             if (!Module.__wasm32_tb.region_err_logged) {
@@ -241,6 +270,10 @@ EM_JS(void, remove_module_js, (), {
         }
     });
 
+EM_JS(void, removeFunction_one, (int fidx), {
+        removeFunction(fidx);
+});
+
 int instance_alive_global = 0;
 __thread int instance_alive_local = 0;
 __thread int instance_running_local = 0;
@@ -251,7 +284,9 @@ struct instance_info {
     uint8_t *tb;
     int fidx;
     int used;
+    uint32_t disp;      /* regtier: dispatcher entries of a block compiled alone (BB_DISP_DONE: no upgrade) */
 };
+#define BB_DISP_DONE 0xffffffffu
 QEMU_BUILD_BUG_ON(offsetof(struct instance_info, fidx) != 4);
 QEMU_BUILD_BUG_ON(offsetof(struct instance_info, used) != INSTANCE_USED_OFF);
 
@@ -296,6 +331,14 @@ uint32_t bb_st_halt;                /* system/cpus.c: idle waits */
 uint32_t bb_st_members;             /* TBs registered as members of another TB's region */
 extern int bb_region_members;       /* tcg/tcg.c: /bootbox-tune regmem */
 int bb_region_count(void);
+/*
+ * regtier=N: regions are a second tier. A hot block first compiles alone (one module for all vCPUs
+ * with share=1); only a block the dispatcher then enters N more times gets a region built around
+ * it. Regions overlap (a block sits in several), so with every hot block in one they cost WebKit's
+ * fixed pool of executable memory about twice what single blocks do - CPU-Z run repeatedly lasted
+ * 2 passes instead of 6 - while the loops that gain from them (CoreMark +40%) are a few blocks.
+ */
+int bb_region_tier;
 uint32_t bb_region_member_tb(int i);
 static double bb_st_last;
 static uint32_t bb_st_prev[8];
@@ -411,6 +454,7 @@ static void add_instance_running_local(int fidx, void *tb_ptr, bool member)
     instance_running[idx].tb = tb_ptr;
     instance_running[idx].fidx = fidx;
     instance_running[idx].used = 1;
+    instance_running[idx].disp = member ? BB_DISP_DONE : 0;
 
     int tb_export_ptr = (uint32_t)tb_ptr + export_vec_off;
     *(uint32_t*)tb_export_ptr = (uint32_t)(&(instance_running[idx]));
@@ -2578,6 +2622,8 @@ void bootbox_tune_init(void)
                 bb_region_members = v != 0;
             } else if (!strcmp(key, "evcold")) {
                 bb_evict_cold = v != 0;
+            } else if (!strcmp(key, "regtier") && v >= 0 && v <= 100000000) {
+                bb_region_tier = v;
             } else if (!strcmp(key, "gcmem") && v >= 0 && v <= 1000000) {
                 bb_gc_mem_every = v;
             } else if (!strcmp(key, "stats")) {
@@ -2595,6 +2641,74 @@ void bootbox_tune_init(void)
                 bb_hammock, bb_repbulk, wasm_simd_inline_enabled, wasm_gvec_ool_enabled, bb_sse_atom16, bb_gflush, wasm_region_k, wasm_region_ind);
     }
     qatomic_set(&state, 2);
+}
+
+static inline struct instance_info *bb_instance_of(void *tb_ptr)
+{
+    return (struct instance_info *)(*(uint32_t *)((uint32_t)tb_ptr + export_vec_off));
+}
+
+/* regtier: the block of entry e (compiled alone, running as fidx) proved very hot - put a region in
+ * its place. Returns the function to run now. Called from the dispatcher: none of this thread's
+ * compiled blocks is on the stack. */
+static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct instance_info *e, int fidx)
+{
+    void *tb = (void *)c->tb_ptr;
+    uint32_t gen = bb_tb_flush_gen(), key = (uint32_t)(uintptr_t)tb;
+    uint32_t rlen = 0, rnh = 0, *rh = NULL, members[16];
+    int nmembers = 0, nf = 0;
+
+    e->disp = BB_DISP_DONE;
+    if (wasm_region_k <= 0 || !wasm_reg_locals || !wasm_tail_chain || !can_add_instance()) {
+        return fidx;
+    }
+    if (bb_share_on && bb_share_has(key, gen)) {
+        nf = instantiate_wasm(key, gen, 1);     /* another vCPU built the region already? */
+        nmembers = nf > 0 ? bb_share_take_members((uint32_t)(uintptr_t)members, 16) : 0;
+        if (nf > 0 && nmembers == 0) {
+            removeFunction_one(nf);             /* that was its single-block module: no use */
+            nf = 0;
+        }
+    }
+    if (nf <= 0) {
+        uint8_t *rmod = bb_region_compile(env_cpu(env), tb, wasm_region_k, &rlen, &rh, &rnh);
+        c->tb_ptr = tb;
+        if (!rmod || bb_region_count() < 2) {
+            return fidx;                        /* nothing to join it with */
+        }
+        int post = bb_share_on && tb_run_elsewhere(tb);
+        for (int i = 0; i < bb_region_count() && i < 16; i++) {
+            members[nmembers++] = bb_region_member_tb(i);
+        }
+        nf = instantiate_region((uint32_t)(uintptr_t)rmod, rlen, (uint32_t)(uintptr_t)rh, rnh, key, gen, post,
+                                (uint32_t)(uintptr_t)members, nmembers);
+        if (nf <= 0) {
+            return fidx;
+        }
+        if (post) {
+            qatomic_inc(&bb_share_posted);
+        }
+        bb_gc_mem_tick();
+    }
+    /* the region takes over this block's entry (the live count is unchanged: one out, one in) */
+    removeFunction_one(fidx);
+    if (fidx < fidx_refs_n) {
+        fidx_refs[fidx] = 0;
+    }
+    e->fidx = nf;
+    fidx_refs_set(nf, 1);
+    if (bb_region_members) {
+        for (int i = 0; i < nmembers; i++) {
+            void *mt = (void *)(uintptr_t)members[i];
+            if (instance_free_n == 0 && instance_slots_hw >= INSTANCE_RUNNING_LEN) {
+                break;
+            }
+            if (mt && mt != tb && !instance_live_local(mt)) {
+                add_instance_running_local(nf, mt, true);
+            }
+        }
+    }
+    return nf;
 }
 
 uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
@@ -2628,6 +2742,12 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
         uint32_t res;
         int fidx = get_instance_running_local(ctx.tb_ptr);
         if (fidx > 0) {
+            if (bb_region_tier) {
+                struct instance_info *e = bb_instance_of(ctx.tb_ptr);
+                if (e->disp != BB_DISP_DONE && ++e->disp >= (uint32_t)bb_region_tier) {
+                    fidx = bb_region_upgrade(env, &ctx, e, fidx);
+                }
+            }
             ctx.chain_budget = wasm_chain_budget;
             res = ((wasm_func_ptr)(fidx))(&ctx);
         } else if (tb_wants_tci(*(int32_t*)tb_counter_ptr, ctx.tb_ptr)) {
@@ -2648,13 +2768,33 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
             uint32_t key = (uint32_t)(uintptr_t)ctx.tb_ptr;
             uint32_t rlen = 0, rnh = 0, *rh = NULL;
             uint8_t *rmod = NULL;
-            bool from_region = false;
-            if (wasm_region_k > 0 && wasm_reg_locals && wasm_tail_chain && !bb_share_on) {
+            bool from_region = false, shared_in = false;
+            uint32_t members[16];
+            int nmembers = 0;
+            fidx = 0;
+            if (bb_share_on && bb_share_has(key, gen)) {
+                fidx = instantiate_wasm(key, gen, 1);      /* compiled on another vCPU (block or region) */
+                shared_in = fidx > 0;
+                if (shared_in) {
+                    nmembers = bb_share_take_members((uint32_t)(uintptr_t)members, 16);
+                }
+            }
+            if (!shared_in && wasm_region_k > 0 && wasm_reg_locals && wasm_tail_chain && !bb_region_tier) {
                 rmod = bb_region_compile(env_cpu(env), ctx.tb_ptr, wasm_region_k, &rlen, &rh, &rnh);
             }
-            fidx = 0;
             if (rmod) {
-                fidx = instantiate_region((uint32_t)(uintptr_t)rmod, rlen, (uint32_t)(uintptr_t)rh, rnh);
+                int post = bb_share_on && tb_run_elsewhere(ctx.tb_ptr);
+                for (int i = 0; i < bb_region_count() && i < 16; i++) {
+                    members[nmembers++] = bb_region_member_tb(i);
+                }
+                fidx = instantiate_region((uint32_t)(uintptr_t)rmod, rlen, (uint32_t)(uintptr_t)rh, rnh, key, gen, post,
+                                          (uint32_t)(uintptr_t)members, nmembers);
+                if (post && fidx > 0) {
+                    qatomic_inc(&bb_share_posted);
+                }
+                if (fidx <= 0) {
+                    nmembers = 0;
+                }
             }
             /*
              * A region the host would not take (seen once under WebKit on ARM64 Android: the bytes did not
@@ -2662,7 +2802,9 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
              * regions. Falling into the refusal path below cut the live cap to 15000 for the whole run -
              * for Android that is constant evict/recompile churn.
              */
-            if (fidx > 0) {
+            if (shared_in) {
+                /* nothing more to build */
+            } else if (fidx > 0) {
                 from_region = true;     /* the region is in */
             } else if (bb_share_on && bb_share_has(key, gen)) {
                 fidx = instantiate_wasm(key, gen, 1);      /* compiled on another vCPU */
@@ -2694,10 +2836,14 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
             } else if (fidx > 0) {
                 bb_gc_mem_tick();
                 add_instance_running_local(fidx, ctx.tb_ptr, false);
-                if (from_region && bb_region_members) {
-                    /* the other members of the region are compiled too: enter them here as well */
-                    for (int i = 1; i < bb_region_count(); i++) {
-                        void *mt = (void *)(uintptr_t)bb_region_member_tb(i);
+                if (from_region || nmembers > 0) {
+                    bb_instance_of(ctx.tb_ptr)->disp = BB_DISP_DONE;    /* already a region */
+                }
+                if ((from_region || shared_in) && bb_region_members) {
+                    /* the other members of the region are compiled too: enter them here as well
+                     * (a region received from another vCPU brings its member list along) */
+                    for (int i = 0; i < nmembers; i++) {
+                        void *mt = (void *)(uintptr_t)members[i];
                         if (instance_free_n == 0 && instance_slots_hw >= INSTANCE_RUNNING_LEN) {
                             break;      /* no free slot: taking one would sweep, maybe this very region */
                         }
