@@ -407,6 +407,9 @@
       // what frees evicted modules' code. Older engines ignore both.
       if (t.share) tune += "share=1\n";
       if (t.gcmem) tune += "gcmem=" + (t.gcmem | 0) + "\n";
+      // regtier=N (build 36 engine): regions as a second tier - a hot block compiles alone first, and only
+      // one the dispatcher then enters N more times gets a region built around it (regions can be shared too).
+      if (t.regtier) tune += "regtier=" + (t.regtier | 0) + "\n";
       if (t.extra) tune += String(t.extra).replace(/[^a-z0-9=\n]/g, "") + "\n";   // harness experiments: raw key=value lines
       if (tune) mod.FS.writeFile("/bootbox-tune", tune);
     });
