@@ -1167,6 +1167,14 @@
         // element (taps keep mapping exactly); v86's canvas follows the CSS variables.
         const zoomTarget = () => { const cv = scEl.querySelector(".q64-gui canvas"); return cv && cv.parentElement && !cv.parentElement.classList.contains("q64-gui") ? cv.parentElement : null; };
         const zoomPane = () => { const t = zoomTarget(); return t ? t.parentElement : scEl; };
+        // The viewer skips a rescale when its pane is back at the size it last "expected" (noVNC
+        // _clientHasExpectedSize): keyboard open -> closed left the picture tiny, top bar hidden -> shown left
+        // it too big and cut off. So every change of the screen area forces a fresh fit.
+        let refitT = 0;
+        const refit = () => { clearTimeout(refitT); refitT = setTimeout(() => {
+          try { const r = window.__rfb; if (r && r._rfbConnectionState === "connected") { r.scaleViewport = false; r.scaleViewport = true; } } catch (e) {}
+        }, 60); };
+        try { new ResizeObserver(refit).observe(scEl); } catch (e) {}
         function applyZoom() {
           const pane = zoomPane(), W = pane.clientWidth, H = pane.clientHeight;
           zx = Math.min(0, Math.max(-(zoom - 1) * W, zx)); zy = Math.min(0, Math.max(-(zoom - 1) * H, zy));
@@ -1176,6 +1184,7 @@
             if (zoom === 1) { t.style.position = ""; t.style.left = ""; t.style.top = ""; t.style.width = "100%"; t.style.height = "100%"; }
             else { t.style.position = "absolute"; t.style.left = zx + "px"; t.style.top = zy + "px"; t.style.width = (zoom * 100) + "%"; t.style.height = (zoom * 100) + "%"; }
           }
+          refit();
           panPad.style.display = zoom > 1 ? "flex" : "none";   // inline: the 64-bit panel hides this container's children
           const zb = body.querySelector("#kzoom");
           if (zb) { zb.textContent = zoom > 1 ? "🔍 " + zoom + "×" : "🔍"; zb.classList.toggle("on2", zoom > 1); }
@@ -1552,7 +1561,7 @@
             if (!window.QEMU_PANEL) {
               await new Promise((res, rej) => {
                 const s = document.createElement("script");
-                s.src = "vendor/qemu/panel.js?v=115";
+                s.src = "vendor/qemu/panel.js?v=116";
                 s.onload = res; s.onerror = () => rej(new Error("missing QEMU panel"));
                 document.head.appendChild(s);
               });
@@ -1643,7 +1652,8 @@
               // Build 37 engine: lddeopt (see run.js), regions of up to 8 blocks that also take in where returns
               // and other indirect jumps last went (indreg 4). Mac WebKit, same moment: CPU-Z 12.8 / 34 -> 15.6 / 36
               // by the third pass (six passes hold), Android CoreMark 2550 -> 3200-3300.
-              { name: "full speed", tune: Object.assign({ region: 8, indreg: 4, lddeopt: 1 }, fastTci ? { fasttci: 1 } : {}) },
+              // UEFI Setup > Advanced > Engine Tuning = "Build 36" keeps the earlier tuning, to compare on a device.
+              { name: "full speed", tune: Object.assign(biosCfg().engTune === "prev" ? { region: 4, indreg: 3 } : { region: 8, indreg: 4, lddeopt: 1 }, fastTci ? { fasttci: 1 } : {}) },
               { name: "classic interpreter, modules stored with every block", tune: { lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
               { name: "no TB chaining", tune: { chain: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
               { name: "no TB chaining, no SIMD float/integer inlining", tune: { chain: 0, fpinline: 0, simdinline: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
@@ -2116,6 +2126,7 @@
               if (oskBtn) oskBtn.classList.toggle("on", open);
               try { status.textContent = open ? "On-screen keyboard: on (Shift / Ctrl / Alt / ❖ apply to the next key)" : "On-screen keyboard: off"; } catch (e) {}
               try { window.dispatchEvent(new Event("resize")); } catch (e) {}   // the screen area shrank / grew
+              refit();
             };
           }
 
@@ -2134,7 +2145,7 @@
             if (k === "kbd") return focusKbd();
             if (k === "osk") { if (toggleOsk) toggleOsk(); return; }
             if (k === "zoom") { nextZoom(); return; }
-            if (k === "full") { root.classList.toggle("full"); b.classList.toggle("on2", root.classList.contains("full")); return; }
+            if (k === "full") { root.classList.toggle("full"); b.classList.toggle("on2", root.classList.contains("full")); refit(); return; }
             if (k === "ctrl") return setCtrl(!ctrlOn);
             if (qemuTerm) {                                    // 64-bit
               if (guiOn()) {                                   // GUI tab active -> X desktop
