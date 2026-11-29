@@ -2500,6 +2500,40 @@ static __attribute__((noinline)) void bb_cold_note(const uint32_t *p)
     }
 }
 
+int bb_ld_deopt;    /* /bootbox-tune lddeopt=1: see tcg_wasm_out_ld_deopt (tcg/wasm32/tcg-target.c.inc) */
+uint32_t bb_st_deopt;
+
+/*
+ * lddeopt: a compiled TB left at a guest memory access that needs the slow path. Its registers are in
+ * regs[]; the full interpreter runs that access (ctx.deopt_ptr is its TCI op) and the rest of the TB,
+ * then the hot loop carries on as after any single step.
+ */
+static __attribute__((noinline)) uintptr_t tci_exec_deopt(CPUArchState *env)
+{
+    uint32_t *p = ctx.deopt_ptr;
+    ctx.deopt_ptr = NULL;
+    if (bb_stats) bb_st_deopt++;
+    if (!wasm_fast_tci) {
+        return tcg_qemu_tb_exec_tci_full(env, p, 0);
+    }
+    for (;;) {
+        uintptr_t r = tcg_qemu_tb_exec_tci_full(env, p, 1);
+        if (!bb_resume_ptr) {
+            return r;
+        }
+        p = bb_resume_ptr;
+        bb_resume_ptr = NULL;
+        bb_fast_tci_depth = 1;
+        r = tci_hot_loop(env, p);
+        bb_fast_tci_depth = 0;
+        if (!bb_cold_ptr) {
+            return r;
+        }
+        p = bb_cold_ptr;
+        bb_cold_ptr = NULL;
+    }
+}
+
 static inline uintptr_t tci_exec(CPUArchState *env)
 {
     if (!wasm_fast_tci || bb_force_slow_tci) {
@@ -2624,6 +2658,8 @@ void bootbox_tune_init(void)
                 bb_evict_cold = v != 0;
             } else if (!strcmp(key, "regtier") && v >= 0 && v <= 100000000) {
                 bb_region_tier = v;
+            } else if (!strcmp(key, "lddeopt")) {
+                bb_ld_deopt = v != 0;
             } else if (!strcmp(key, "gcmem") && v >= 0 && v <= 1000000) {
                 bb_gc_mem_every = v;
             } else if (!strcmp(key, "stats")) {
@@ -2749,7 +2785,11 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
                 }
             }
             ctx.chain_budget = wasm_chain_budget;
+            ctx.regs_ptr = (uint64_t *)regs;
             res = ((wasm_func_ptr)(fidx))(&ctx);
+            if (ctx.deopt_ptr) {
+                res = tci_exec_deopt(env);
+            }
         } else if (tb_wants_tci(*(int32_t*)tb_counter_ptr, ctx.tb_ptr)) {
             *(int32_t*)tb_counter_ptr += 1;
             if (bb_stats) bb_st_tci++;
@@ -2853,7 +2893,11 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
                     }
                 }
                 ctx.chain_budget = wasm_chain_budget;
+                ctx.regs_ptr = (uint64_t *)regs;
                 res = ((wasm_func_ptr)(fidx))(&ctx);
+                if (ctx.deopt_ptr) {
+                    res = tci_exec_deopt(env);
+                }
             } else {
                 /*
                  * The host refused to compile another module: the cap is above what this

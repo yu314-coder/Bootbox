@@ -22,6 +22,10 @@ struct wasmContext {
     uint32_t export_vec_off;
     // 36: TB-to-TB tail calls left before control must return to the dispatcher
     int32_t chain_budget;
+    // 40: this thread's TCI register file (lddeopt: a TB that leaves compiled code mid-way stores its registers here)
+    uint64_t *regs_ptr;
+    // 44: lddeopt: the TCI op the interpreter resumes this TB at (0 = none)
+    uint32_t *deopt_ptr;
 };
 
 #define ENV_OFF 0
@@ -34,6 +38,8 @@ struct wasmContext {
 #define UNWINDING_OFF 28
 #define EXPORT_VEC_OFF_OFF 32
 #define CHAIN_BUDGET_OFF 36
+#define REGS_PTR_OFF 40
+#define DEOPT_PTR_OFF 44
 
 /* struct instance_info (wasm32.c): the `used` bit set by a chained tail call, for CLOCK eviction */
 #define INSTANCE_USED_OFF 8
