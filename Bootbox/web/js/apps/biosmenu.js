@@ -282,7 +282,14 @@
         .u2-body{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
         .u2-help{border-left:none;border-top:1px solid var(--line);max-height:132px;padding:12px 16px;font-size:13px;line-height:1.5}
       }
+      /* iPhone sideways: the list needs the height - no help pane, slim header and footer */
+      @media (max-height:500px){
+        .u2-help{display:none}.u2-body{grid-template-rows:minmax(0,1fr)}
+        .fw-top{padding-top:6px;padding-bottom:6px}.fw-foot{padding-top:6px;padding-bottom:6px}.fw-btn{min-height:34px}
+        .u2-tabs{padding-top:6px}
+      }
       @media (max-width:520px){
+        .fw-foot{gap:8px;padding-left:12px;padding-right:12px}.fw-foot .fw-btn{padding:0 10px;font-size:13px;white-space:nowrap;min-width:0;flex:0 1 auto}
         .u2-tabs{padding:10px 12px 0}.u2-body{margin:0 12px}
         .u2-row{padding:8px 12px;gap:10px}
         .u2-lab small{white-space:normal}
@@ -388,6 +395,11 @@
         .bm-cfg{width:min(720px,94%);display:flex;align-items:center;justify-content:center;gap:10px;flex-wrap:wrap;color:#9cc4ee;font-size:12.5px}
         .bm-cfg button{background:none;border:1px solid #1d4060;color:#9fd0ff;border-radius:7px;padding:5px 11px;font:inherit;font-weight:700;cursor:pointer}
         .bm-cfg button:hover{background:#10243d}
+        /* iPhone: upright = tighter paddings; sideways (short) = one-line rows, no help text, so all systems fit */
+        @media (max-width:520px){.bm-top{padding:9px 14px;font-size:12px}.bm-right{display:none}.bm-mid{padding:10px;gap:8px}
+          .bm-row{gap:10px;padding:10px}.bm-foot{padding:9px 12px;gap:8px}.bm-btn{padding:9px 12px}.bm-note{max-height:96px}}
+        @media (max-height:500px){.bm-top{padding:6px 14px}.bm-mid{padding:6px 10px;gap:6px;justify-content:flex-start}
+          .bm-boxhead{display:none}.bm-row{padding:7px 12px}.bm-row .nm .sub{display:none}.bm-note,.bm-keys{display:none}.bm-foot{padding:7px 14px}}
       </style>
       <div class="bm">
         <div class="bm-top">
