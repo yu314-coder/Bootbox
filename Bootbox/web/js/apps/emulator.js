@@ -81,7 +81,10 @@
       // 1.1: the Fast hot-loop interpreter and the lock-free guest TSC, like the Linux guests (Android was left
       // on the Classic interpreter, which WebKit runs bimodally). macOS WebKit, same engine, Settings / Contacts /
       // Settings again: 8.1 / 6.2 / 5.0 s -> 6.0 / 3.6 / 1.4 s (and 5.3 / 3.0 / 2.0 s in a repeat).
-      tune: { max: 45000, lazywasm: 1, tsc: 1 }, fastTci: true,
+      // Build 37: the Linux guests' protections for WebKit's pool of executable memory (one module for all
+      // vCPUs, forced full collections, regions as a second tier). Five CoreMark runs with a Settings launch
+      // between each: pool 174 MB -> 112-125 MB, CoreMark 2530-2640 -> 3090-3310.
+      tune: { max: 45000, lazywasm: 1, tsc: 1, share: 1, gcmem: 300, regtier: 20000 }, fastTci: true,
       pack: { key: "android", v: 14, api: [1, 1] } },
     // (The ARM64 guest — vendor/qemu-aarch64/, its own engine — is no longer offered: the systems are
     // Linux Desktop, Linux Terminal, Android, and the Windows images through the ISO/disk path.)
@@ -1554,7 +1557,10 @@
               // Build 26 engine: regions (region=4) - a hot block and the blocks it jumps to compile into one
               // function. Mac WebKit, same engine with and without: CoreMark ARM64 ~1700 -> ~2400, x86-64
               // ~635 -> ~930; Android, 6 cold app launches 135 -> 96 s. Full speed only: every step down has it off.
-              { name: "full speed", tune: Object.assign({ region: 4, indreg: 3 }, fastTci ? { fasttci: 1 } : {}) },
+              // Build 37 engine: lddeopt (see run.js), regions of up to 8 blocks that also take in where returns
+              // and other indirect jumps last went (indreg 4). Mac WebKit, same moment: CPU-Z 12.8 / 34 -> 15.6 / 36
+              // by the third pass (six passes hold), Android CoreMark 2550 -> 3200-3300.
+              { name: "full speed", tune: Object.assign({ region: 8, indreg: 4, lddeopt: 1 }, fastTci ? { fasttci: 1 } : {}) },
               { name: "classic interpreter, modules stored with every block", tune: { lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
               { name: "no TB chaining", tune: { chain: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
               { name: "no TB chaining, no SIMD float/integer inlining", tune: { chain: 0, fpinline: 0, simdinline: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },

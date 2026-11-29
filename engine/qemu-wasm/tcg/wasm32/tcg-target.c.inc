@@ -3465,6 +3465,37 @@ static void tcg_wasm_out_call(TCGContext *s, const tcg_insn_unit *func,
     tcg_wasm_out_op_end(s);
 }
 
+/*
+ * Bootbox lddeopt: a guest memory access whose TLB lookup misses (or needs the slow path: MMIO, a
+ * not-dirty page, an unaligned access) no longer calls the helper from compiled code. It stores the
+ * registers written so far into the thread's TCI register file, names the access's own TCI op in
+ * ctx->deopt_ptr and returns 0; the dispatcher lets the interpreter run that op and the rest of the
+ * TB. The helper can then never unwind out of compiled code here, so the access needs no resume
+ * block: no block split, no block-pointer test and no resume-point store on the hit path.
+ */
+extern int bb_ld_deopt;                 /* tcg/wasm32.c: /bootbox-tune lddeopt=1 */
+__thread const void *bb_ldst_op_ptr;    /* the TCI op of the qemu_ld/st being emitted */
+
+static void tcg_wasm_out_ld_deopt(TCGContext *s)
+{
+    uint32_t m = regs_written;
+    tcg_wasm_out_ctx_i32_load(s, REGS_PTR_OFF);
+    tcg_wasm_out_op_local_set(s, TMP32_LOCAL_0_IDX);
+    for (int r = 0; r < TCG_TARGET_NB_REGS; r++) {
+        int i = tcg_target_reg_index[r];
+        if (r == TCG_AREG0 || r == TCG_REG_CALL_STACK || !(m & (1u << i))) {
+            continue;                   /* the interpreter sets env and the stack register itself */
+        }
+        tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+        tcg_wasm_out_op_local_get(s, REG_LOCAL_BASE + i);
+        tcg_wasm_out_op_i64_store(s, 0, 8 * r);
+    }
+    tcg_wasm_out_ctx_i32_store_const(s, DEOPT_PTR_OFF, (int32_t)((intptr_t)bb_ldst_op_ptr + bb_code_bias));
+    tcg_wasm_out_ctx_i32_store_const(s, DO_INIT_OFF, 1);    /* the next compiled TB is a fresh entry, not a resume */
+    tcg_wasm_out_op_i32_const(s, 0);
+    tcg_wasm_out_op_return(s);
+}
+
 void tb_target_set_jmp_target(const TranslationBlock *tb, int n,
                               uintptr_t jmp_rx, uintptr_t jmp_rw)
 {
@@ -3539,6 +3570,27 @@ static uint8_t tcg_wasm_out_tlb_load(TCGContext *s, TCGReg addr, MemOpIdx oi, bo
     tcg_wasm_out_op_i64_and(s);
 
     tcg_wasm_out_op_i64_eq(s);
+
+    if (bb_ld_deopt && wasm_reg_locals) {
+        /* miss: leave compiled code (cold); hit: base = entry->addend + addr, no second test */
+        tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+        off = add_off;
+        if ((int64_t)off < 0) {
+            tcg_wasm_out_op_i32_const(s, (int64_t)off);
+            tcg_wasm_out_op_i32_add(s);
+            off = 0;
+        }
+        tcg_wasm_out_op_i32_load(s, 0, (uint64_t)off);
+        tcg_wasm_out_op_i64_extend_i32_u(s);
+        tcg_wasm_out_op_global_get_r(s, addr);
+        tcg_wasm_out_op_i64_add(s);
+        tcg_wasm_out_op_local_set(s, TMP64_0_IDX);
+        tcg_wasm_out_op_i32_eqz(s);
+        tcg_wasm_out_op_if_noret(s);
+        tcg_wasm_out_ld_deopt(s);
+        tcg_wasm_out_op_end(s);
+        return TMP64_0_IDX;
+    }
 
     tcg_wasm_out_op_i64_const(s, 0);
     tcg_wasm_out_op_local_set(s, TMP64_0_IDX);
@@ -3652,6 +3704,11 @@ static void tcg_wasm_out_qemu_ld(TCGContext *s, const TCGArg *args, bool is_64)
     opc = get_memop(oi);
 
     uint8_t base = tcg_wasm_out_tlb_load(s, addr_reg, oi, true);
+
+    if (bb_ld_deopt && wasm_reg_locals) {
+        tcg_wasm_out_qemu_ld_direct(s, data_reg, base, opc);
+        return;
+    }
     
     tcg_wasm_out_op_local_get(s, base);
     tcg_wasm_out_op_i64_eqz(s);
@@ -3782,6 +3839,11 @@ static void tcg_wasm_out_qemu_st(TCGContext *s, const TCGArg *args, bool is_64)
     opc = get_memop(oi);
 
     uint8_t base = tcg_wasm_out_tlb_load(s, addr_reg, oi, false);
+
+    if (bb_ld_deopt && wasm_reg_locals) {
+        tcg_wasm_out_qemu_st_direct(s, data_reg, base, opc);
+        return;
+    }
 
     tcg_wasm_out_op_local_get(s, base);
     tcg_wasm_out_op_i64_eqz(s);
@@ -4748,11 +4810,13 @@ static uint8_t tcg_tci_out_qemu_ldst(TCGContext *s, TCGOpcode opc, const TCGArg 
 }
 static void tcg_out_qemu_ld(TCGContext *s, TCGOpcode opc, const TCGArg *args, bool is_64)
 {
+    bb_ldst_op_ptr = (const void *)cur_tci_ptr(s);
     tcg_tci_out_qemu_ldst(s, opc, args);
     tcg_wasm_out_qemu_ld(s, args, is_64);
 }
 static void tcg_out_qemu_st(TCGContext *s, TCGOpcode opc, const TCGArg *args, bool is_64)
 {
+    bb_ldst_op_ptr = (const void *)cur_tci_ptr(s);
     tcg_tci_out_qemu_ldst(s, opc, args);
     tcg_wasm_out_qemu_st(s, args, is_64);
 }
