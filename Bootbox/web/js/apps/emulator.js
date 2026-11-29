@@ -1052,6 +1052,31 @@
             .emu-status{height:28px;display:flex;align-items:center;padding:0 max(12px,env(safe-area-inset-left));font-size:12px;color:#8b9cb9;
               background:#070c16;border-top:1px solid #1a2840;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
               font-family:"Cascadia Mono",Consolas,monospace}
+            /* iPhone (and any window whose short side is <= 500 px): the bar is ONE compact row - menu, Start,
+               Stop, state, "⋯" - and "⋯" unfolds the rest; ⛶ in the key bar hides the bar altogether. */
+            .emu-bar #more,.emu-bar .narrow{display:none}
+            .phone .emu-bar{flex-wrap:nowrap;gap:6px;padding-top:5px;padding-bottom:5px}
+            .phone .emu-bar .e-btn{height:30px;padding:0 10px;font-size:13px}
+            .phone .emu-bar .e-sel,.phone .emu-bar .e-in{height:30px;font-size:13px}
+            .phone .emu-bar #more{display:inline-flex}
+            .phone .emu-bar .wide{display:none}
+            .phone .emu-bar .narrow{display:inline}
+            .phone:not(.more) .emu-bar .x,.phone:not(.more) .emu-bar #perf{display:none !important}
+            .phone.more .emu-bar{flex-wrap:wrap}
+            .phone.more .emu-bar #guest{min-width:0 !important;flex:1 1 150px}
+            .phone.more .emu-bar #more{background:#1b6fdb;border-color:#3d93f5}
+            .phone .emu-keys{padding:5px 6px;gap:5px}
+            .phone .emu-keys .kbtn{height:32px;padding:0 10px;min-width:38px}
+            .emu-root.full .emu-bar,.emu-root.full .emu-status{display:none}
+            .emu-keys .kbtn.on2{background:#0067c0;border-color:#1f86e0;color:#fff}
+            @media (max-height:500px){.phone .emu-status{display:none}
+              .phone .emu-osk button{height:27px}.phone .emu-osk{gap:2px;padding-top:3px}
+              .phone .emu-osk .r:first-child{display:none}}   /* sideways: no F-key row (Esc is in the key bar) */
+            /* Zoom (🔍): the guest picture grows past the pane; the ✥ pad drags it around. */
+            .emu-pan{display:none;position:absolute;right:10px;bottom:10px;z-index:60;width:52px;height:52px;border-radius:50%;
+              align-items:center;justify-content:center;background:rgba(16,26,44,.82);border:1px solid #3d93f5;color:#dfe8f5;
+              font-size:24px;touch-action:none;user-select:none;-webkit-user-select:none;cursor:grab}
+            .emu-pan.on{display:flex}
             #screen_container>div{white-space:pre;font:14px/1.05 "Cascadia Mono",Consolas,monospace;color:#19c37d;transform-origin:center center}
             /* Scale the v86 graphical display to FILL the iPad screen (keep aspect, no
                distortion). v86 sets the canvas to the guest's native pixel size inline,
@@ -1062,8 +1087,8 @@
                X right, Y off by the letterbox bar (the "cursor not aligned" bug on the Linux
                desktop and Android). noVNC sizes and centres its own canvas. */
             #screen_container>canvas{image-rendering:auto !important;position:absolute !important;
-              top:0 !important;left:0 !important;width:100% !important;height:100% !important;
-              object-fit:contain !important}
+              top:var(--bby,0px) !important;left:var(--bbx,0px) !important;width:calc(100% * var(--bbz,1)) !important;
+              height:calc(100% * var(--bbz,1)) !important;object-fit:contain !important}
             /* Hide the iPad trackpad/host pointer over the v86 screen: v86's mouse is
                RELATIVE, so a host pointer (absolute) drifts out of sync with the
                guest cursor. With it hidden, the guest cursor is the only one and you
@@ -1072,37 +1097,39 @@
             #screen_container>canvas, #screen_container>div:not(.q64-wrap){cursor:none !important}
           </style>
           <div class="emu-bar">
-            <button class="e-btn" id="exit" title="Power off and return to the boot menu">‹ Boot menu</button><span class="sep"></span>
+            <button class="e-btn" id="exit" title="Power off and return to the boot menu">‹ <span class="wide">Boot menu</span><span class="narrow">Menu</span></button><span class="sep x"></span>
             <button class="e-btn accent" id="boot"><svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor"><path d="M4 2l10 6-10 6z"/></svg>Start</button>
             <button class="e-btn" id="stop"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor"><rect x="3" y="3" width="10" height="10" rx="1.5"/></svg>Stop</button>
-            <button class="e-btn" id="save" title="Save progress — snapshot this guest so it resumes here on the next boot">💾 Save</button>
-            <button class="e-btn" id="share" title="Move files between the Bootbox folder and the VM's /mnt/share — live, no reboot">📂 Share</button><span class="sep"></span>
-            <select class="e-sel" id="guest" style="min-width:200px">${opts}</select>
-            <input class="e-in" id="img" style="min-width:160px;display:none" placeholder="Image URL (.iso/.img)">
-            <select class="e-sel" id="kind" style="width:96px">
+            <button class="e-btn x" id="save" title="Save progress — snapshot this guest so it resumes here on the next boot">💾 Save</button>
+            <button class="e-btn x" id="share" title="Move files between the Bootbox folder and the VM's /mnt/share — live, no reboot">📂 Share</button><span class="sep x"></span>
+            <select class="e-sel x" id="guest" style="min-width:200px">${opts}</select>
+            <input class="e-in x" id="img" style="min-width:160px;display:none" placeholder="Image URL (.iso/.img)">
+            <select class="e-sel x" id="kind" style="width:96px">
               <option value="cdrom">CD/ISO</option><option value="hda">HDD</option><option value="fda">Floppy</option>
             </select>
-            <input class="e-in" id="ram" style="width:80px" type="number" value="1536" title="RAM (MB) for the 64-bit guests — up to 1536 (the engine's 3 GB WebAssembly heap must also hold the OS image; QEMU itself caps at 2047). More RAM helps big pip installs and file work; it does NOT speed up the CPU.">
-            <select class="e-sel" id="cores" style="width:104px;display:none" title="CPU cores for 64-bit QEMU guests. Changing this reboots the guest to apply it. Each core is a full software-emulated CPU, so more cores run genuinely in parallel but also run hotter and draw more power. Android is capped at 4 cores for memory and stability.">
+            <input class="e-in x" id="ram" style="width:80px" type="number" value="1536" title="RAM (MB) for the 64-bit guests — up to 1536 (the engine's 3 GB WebAssembly heap must also hold the OS image; QEMU itself caps at 2047). More RAM helps big pip installs and file work; it does NOT speed up the CPU.">
+            <select class="e-sel x" id="cores" style="width:104px;display:none" title="CPU cores for 64-bit QEMU guests. Changing this reboots the guest to apply it. Each core is a full software-emulated CPU, so more cores run genuinely in parallel but also run hotter and draw more power. Android is capped at 4 cores for memory and stability.">
               <option value="1">1 core</option>
               <option value="2" selected>2 cores</option>
               <option value="4">4 cores</option>
               <option value="6">6 cores</option>
               <option value="8">8 cores</option>
             </select>
-            <select class="e-sel" id="interp" style="width:128px;display:none" title="How the Linux guests run code that is not compiled yet. Fast (default): a compact interpreter WebKit can fully optimize - steady speed. Classic: the older, larger one (in WebKit some runs slow down to a crawl). Applies on the next boot; if Fast ever crashes, Bootbox switches back by itself.">
+            <select class="e-sel x" id="interp" style="width:128px;display:none" title="How the Linux guests run code that is not compiled yet. Fast (default): a compact interpreter WebKit can fully optimize - steady speed. Classic: the older, larger one (in WebKit some runs slow down to a crawl). Applies on the next boot; if Fast ever crashes, Bootbox switches back by itself.">
               <option value="fast">Fast interp.</option>
               <option value="classic">Classic interp.</option>
             </select>
             <span class="grow"></span>
-            <span class="emu-perf" id="perf" title="Emulation speed of this device (WASM JIT benchmark). Tap: web benchmark on this device.">⏱ testing…</span>
+            <span class="emu-perf x" id="perf" title="Emulation speed of this device (WASM JIT benchmark). Tap: web benchmark on this device.">⏱ testing…</span>
             <span class="emu-pill"><span class="led"></span><span id="state">Idle</span></span>
+            <button class="e-btn" id="more" title="More: save, share, system, memory, cores">⋯</button>
           </div>
           <div id="screen_container" style="flex:1;background:#000;overflow:hidden;position:relative;display:flex;align-items:center;justify-content:center">
             <div></div>
             <canvas style="display:none"></canvas>
             <input id="kbd-capture" autocapitalize="off" autocorrect="off" autocomplete="off" spellcheck="false" aria-hidden="true"
               style="position:absolute;left:0;bottom:0;width:1px;height:1px;opacity:0;border:0;padding:0;font-size:16px;color:transparent;background:transparent">
+            <span class="emu-pan" id="emu-pan" title="Drag to move the zoomed screen">✥</span>
           </div>
           <div class="emu-osk" id="emu-osk"></div>
           <div class="emu-keys" id="emu-keys">
@@ -1112,6 +1139,8 @@
             <button class="kbtn" data-k="tab">Tab</button>
             <button class="kbtn" id="kctrl" data-k="ctrl">Ctrl</button>
             <button class="kbtn" data-k="ctrlc">^C</button>
+            <button class="kbtn" id="kzoom" data-k="zoom" title="Zoom the guest screen: 1× → 1.5× → 2× → 3×">🔍</button>
+            <button class="kbtn" id="kfull" data-k="full" title="Hide / show the top bar">⛶</button>
             <span style="flex:1"></span>
             <button class="kbtn" data-k="left">←</button>
             <button class="kbtn" data-k="up">↑</button>
@@ -1121,6 +1150,60 @@
           <div class="emu-status" id="status">Ready.</div>
         </div>`;
         const status = body.querySelector("#status");
+        // ---- Phone layout + zoom ----
+        const root = body.querySelector(".emu-root");
+        const fitPhone = () => {
+          if (!root.isConnected) { window.removeEventListener("resize", fitPhone); return; }
+          const p = Math.min(window.innerWidth, window.innerHeight) <= 500;
+          root.classList.toggle("phone", p);
+          document.documentElement.classList.toggle("bb-phone", p);
+          if (!p) root.classList.remove("more");
+          applyZoom();
+        };
+        const scEl = body.querySelector("#screen_container"), panPad = body.querySelector("#emu-pan");
+        const ZOOMS = [1, 1.5, 2, 3];
+        let zoom = 1, zx = 0, zy = 0;
+        // The 64-bit guests' viewer sizes its picture to its own host element, so the zoom resizes that
+        // element (taps keep mapping exactly); v86's canvas follows the CSS variables.
+        const zoomTarget = () => { const cv = scEl.querySelector(".q64-gui canvas"); return cv && cv.parentElement && !cv.parentElement.classList.contains("q64-gui") ? cv.parentElement : null; };
+        const zoomPane = () => { const t = zoomTarget(); return t ? t.parentElement : scEl; };
+        function applyZoom() {
+          const pane = zoomPane(), W = pane.clientWidth, H = pane.clientHeight;
+          zx = Math.min(0, Math.max(-(zoom - 1) * W, zx)); zy = Math.min(0, Math.max(-(zoom - 1) * H, zy));
+          scEl.style.setProperty("--bbz", String(zoom)); scEl.style.setProperty("--bbx", zx + "px"); scEl.style.setProperty("--bby", zy + "px");
+          const t = zoomTarget();
+          if (t) {
+            if (zoom === 1) { t.style.position = ""; t.style.left = ""; t.style.top = ""; t.style.width = "100%"; t.style.height = "100%"; }
+            else { t.style.position = "absolute"; t.style.left = zx + "px"; t.style.top = zy + "px"; t.style.width = (zoom * 100) + "%"; t.style.height = (zoom * 100) + "%"; }
+          }
+          panPad.style.display = zoom > 1 ? "flex" : "none";   // inline: the 64-bit panel hides this container's children
+          const zb = body.querySelector("#kzoom");
+          if (zb) { zb.textContent = zoom > 1 ? "🔍 " + zoom + "×" : "🔍"; zb.classList.toggle("on2", zoom > 1); }
+        }
+        function nextZoom() {
+          const pane = zoomPane(), W = pane.clientWidth, H = pane.clientHeight, old = zoom;
+          zoom = ZOOMS[(ZOOMS.indexOf(zoom) + 1) % ZOOMS.length];
+          // keep the middle of the view where it is
+          zx = W / 2 - (W / 2 - zx) / old * zoom; zy = H / 2 - (H / 2 - zy) / old * zoom;
+          applyZoom();
+        }
+        (function () {
+          let pid = null, lx = 0, ly = 0;
+          const stop = (e) => { e.stopPropagation(); };
+          ["touchstart", "touchmove", "touchend", "mousedown", "click"].forEach((n) => panPad.addEventListener(n, (e) => { stop(e); if (e.cancelable) e.preventDefault(); }, { passive: false }));
+          panPad.addEventListener("pointerdown", (e) => { stop(e); pid = e.pointerId; lx = e.clientX; ly = e.clientY; try { panPad.setPointerCapture(pid); } catch (x) {} });
+          panPad.addEventListener("pointermove", (e) => {
+            stop(e); if (e.pointerId !== pid) return;
+            zx += (e.clientX - lx) * 2.5; zy += (e.clientY - ly) * 2.5; lx = e.clientX; ly = e.clientY; applyZoom();
+          });
+          const end = (e) => { stop(e); if (e.pointerId === pid) pid = null; };
+          panPad.addEventListener("pointerup", end); panPad.addEventListener("pointercancel", end);
+        })();
+        // a reconnect gives the 64-bit viewer a new host element: put the zoom back on it
+        const zoomKeep = setInterval(() => { if (!root.isConnected) { clearInterval(zoomKeep); return; } if (zoom > 1) applyZoom(); }, 2000);
+        window.addEventListener("resize", fitPhone);
+        body.querySelector("#more").addEventListener("click", () => root.classList.toggle("more"));
+        fitPhone();
         const stateEl = body.querySelector("#state");
         const setState = (s) => { if (stateEl) stateEl.textContent = s; };
         const guestSel = body.querySelector("#guest");
@@ -1469,7 +1552,7 @@
             if (!window.QEMU_PANEL) {
               await new Promise((res, rej) => {
                 const s = document.createElement("script");
-                s.src = "vendor/qemu/panel.js?v=114";
+                s.src = "vendor/qemu/panel.js?v=115";
                 s.onload = res; s.onerror = () => rej(new Error("missing QEMU panel"));
                 document.head.appendChild(s);
               });
@@ -2050,6 +2133,8 @@
             const k = b.dataset.k;
             if (k === "kbd") return focusKbd();
             if (k === "osk") { if (toggleOsk) toggleOsk(); return; }
+            if (k === "zoom") { nextZoom(); return; }
+            if (k === "full") { root.classList.toggle("full"); b.classList.toggle("on2", root.classList.contains("full")); return; }
             if (k === "ctrl") return setCtrl(!ctrlOn);
             if (qemuTerm) {                                    // 64-bit
               if (guiOn()) {                                   // GUI tab active -> X desktop

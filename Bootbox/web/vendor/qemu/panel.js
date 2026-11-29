@@ -29,6 +29,16 @@
       ".q64-panel.q64-desk{flex:1 1 100%!important;width:100%!important;border-left:none}" +
       ".q64-panel.q64-desk .q64-tabs,.q64-panel.q64-desk .q64-tg{display:none}" +
       ".q64-panel.collapsed{flex-basis:30px;width:30px}" +
+      /* iPhone (emulator.js sets .bb-phone): upright = console on top, panel below; sideways = narrower panel */
+      ".bb-phone .q64-panel.q64-desk .q64-hd{display:none}" +
+      "@media (orientation:portrait){.bb-phone .q64-wrap{flex-direction:column}" +
+      ".bb-phone .q64-term{width:100%;height:auto;flex:1 1 0;min-height:0}" +
+      ".bb-phone .q64-panel{width:100%;height:auto;flex:0 0 54%;border-left:none;border-top:1px solid #20283a}" +
+      ".bb-phone .q64-panel.gui-active{width:100%;flex-basis:54%}" +
+      ".bb-phone .q64-panel.collapsed{width:100%;flex-basis:35px}}" +
+      "@media (orientation:landscape){.bb-phone .q64-panel{width:54%;flex-basis:54%}" +
+      ".bb-phone .q64-panel.gui-active{width:54%;flex-basis:54%}" +
+      ".bb-phone .q64-panel.collapsed{width:30px;flex-basis:30px}}" +
       ".q64-panel.collapsed .q64-body,.q64-panel.collapsed .q64-tabs{display:none}" +
       ".q64-hd{display:flex;align-items:center;gap:6px;height:34px;padding:0 6px;background:#121a28;border-bottom:1px solid #20283a;font-size:12px;font-weight:700;color:#9fb3d1}" +
       ".q64-tabs{display:flex;gap:4px}" +
