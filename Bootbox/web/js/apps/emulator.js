@@ -1059,7 +1059,7 @@
             .phone .emu-bar .e-btn{height:30px;padding:0 10px;font-size:13px}
             .phone .emu-bar .e-sel,.phone .emu-bar .e-in{height:30px;font-size:13px}
             .phone .emu-bar #more{display:inline-flex}
-            .phone .emu-bar .wide{display:none}
+            .phone .emu-bar .wide,.phone .emu-keys .wide{display:none}
             .phone .emu-bar .narrow{display:inline}
             .phone:not(.more) .emu-bar .x,.phone:not(.more) .emu-bar #perf{display:none !important}
             .phone.more .emu-bar{flex-wrap:wrap}
@@ -1133,8 +1133,8 @@
           </div>
           <div class="emu-osk" id="emu-osk"></div>
           <div class="emu-keys" id="emu-keys">
-            <button class="kbtn primary" data-k="kbd">⌨ Type</button>
-            <button class="kbtn" id="kosk" data-k="osk">⌨︎ Keys</button>
+            <button class="kbtn primary" id="kosk" data-k="osk" title="Show / hide the on-screen PC keyboard">⌨ Keyboard</button>
+            <button class="kbtn" data-k="kbd" title="Type with the iPad / iPhone system keyboard">Aa <span class="wide">System keyboard</span></button>
             <button class="kbtn" data-k="esc">Esc</button>
             <button class="kbtn" data-k="tab">Tab</button>
             <button class="kbtn" id="kctrl" data-k="ctrl">Ctrl</button>
