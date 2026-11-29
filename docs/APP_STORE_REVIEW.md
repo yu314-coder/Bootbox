@@ -162,5 +162,5 @@ either. Your own images (Files app import) still boot; an imported Windows 9x di
 **Review notes (draft, append to the 1.0 notes):**
 > New in 1.1: UEFI Setup gains Quick Setup (recommended settings), a per-instruction-set choice for the
 > 64-bit Linux systems and kernel options; the boot menu shows download status and a start-up progress card;
-> an on-screen PC keyboard (the "Keys" button). Bootbox does not download or include Windows. Everything
+> an on-screen PC keyboard (the "Keyboard" button). Bootbox does not download or include Windows. Everything
 > still runs in the WebAssembly emulator inside WKWebView, with no native code generation.
