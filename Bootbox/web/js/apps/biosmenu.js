@@ -640,7 +640,7 @@
     hooks = hooks || {};
     ensureStyle();
     const DEF = { ram: 256, cores: 2, bootOrder: "cd-hd", netInternet: true, resumeState: true, bgRun: "About 30 s",
-      cpuFeatures: ALL_CPU_FEATURES.slice(), isaChoice: "all", verboseBoot: false, autoBoot: 0, defaultBoot: "last", interp: "fast", jitPreset: "balanced", mitigationsOff: false, kernelExtra: "" };
+      cpuFeatures: ALL_CPU_FEATURES.slice(), isaChoice: "all", verboseBoot: false, autoBoot: 0, defaultBoot: "last", interp: "fast", jitPreset: "balanced", engTune: "new", mitigationsOff: false, kernelExtra: "" };
     let s = Object.assign({}, DEF, readCfg());
     // default: every feature (one session runs programs built for any of them); the old SSE3/AVX2
     // choice of earlier builds is not carried over
@@ -778,6 +778,8 @@
             help: "How the 64-bit systems run code before it is compiled. Fast (default): a compact interpreter WebKit fully optimizes — steady speed. Classic: the older one (in WebKit some runs slow to a crawl). Same setting as the emulator toolbar. Applies on the next boot." },
           { t: "select", label: "Compile Threshold", sub: "runs before a block is compiled", key: "jitPreset", opts: ["eager", "balanced", "lazy"], render: v => ({ eager: "3000", balanced: "10000", lazy: "30000" })[v],
             help: "How often a block of guest code runs (interpreted) before it is translated to WebAssembly. 10000 (default) measured fastest on WebKit; 3000 compiles more (more WebKit compile work, more memory); 30000 interprets longer. Applies on the next boot." },
+          { t: "select", label: "Engine Tuning", sub: "how hot code is compiled", key: "engTune", opts: ["new", "prev"], render: v => ({ "new": "Build 37", prev: "Build 36" })[v],
+            help: "Build 37 (default): larger compiled regions (up to 8 blocks, following returns) and memory accesses that hand a missed address lookup to the interpreter. Build 36: the earlier tuning (regions of 4 blocks). On a Mac the new tuning measured about 8% faster in CPU-Z; pick the other one to compare on this device. Applies on the next boot." },
           { t: "toggle", label: "GPU Acceleration", sub: "Linux (Desktop): OpenGL on the iPad's GPU", key: "gpuOn",
             help: "On (default): OpenGL programs in Linux (Desktop) — glmark2, the GPU benchmark, 3D apps — draw on the iPad's GPU through the Bootbox GPU bridge (WebGL), and the emulated CPU only prepares the commands. It also carries the desktop's direct display (desktop v21): the screen is read straight from the emulator's memory and the pointer and keys go to a virtual tablet and keyboard, with no VNC server in Linux. Off: everything is drawn by Mesa's software renderer (llvmpipe) on the emulated CPU and the desktop is shown over VNC, as before. If WebGL is not available, Linux uses the software renderer by itself. One OpenGL program uses the GPU at a time; a second one opened at the same time draws in software. Applies on the next boot." },
           { t: "info", label: "Engine Level", value: SAFE_NAMES[lvl] + (lvl ? " — set after a crash" : "") },
@@ -860,7 +862,7 @@
     bootBtnS.onclick = () => doAction("boot:" + prefSys.id);
     // unsaved-changes marker: the settings as they were when Setup opened (or after the async reads)
     const snap = () => JSON.stringify([s.ram, s.cores, s.bootOrder, s.netInternet, s.resumeState, s.bgRun, s.cpuFeatures, s.isaChoice,
-      s.verboseBoot, s.autoBoot, s.defaultBoot, s.interp, s.jitPreset, s.mitigationsOff, String(s.kernelExtra || "").trim(), resetSafe]);
+      s.verboseBoot, s.autoBoot, s.defaultBoot, s.interp, s.jitPreset, s.engTune, s.mitigationsOff, String(s.kernelExtra || "").trim(), resetSafe]);
     let base = null;
     const dirty = () => base !== null && snap() !== base;
 
@@ -990,7 +992,7 @@
       writeCfg({ ram: s.ram, bootOrder: s.bootOrder, netInternet: s.netInternet, resumeState: s.resumeState,
         bgRun: s.bgRun, autoBoot: +s.autoBoot || 0, defaultBoot: s.defaultBoot || "last",
         cpuFeatures: s.cpuFeatures.slice(), isaMode: s.isaChoice, isa: s.cpuFeatures.includes("avx2") ? "AVX2 (x86-64-v3)" : "SSE3 (standard)",
-        jitPreset: s.jitPreset, mitigationsOff: !!s.mitigationsOff, verboseBoot: !!s.verboseBoot, kernelExtra: String(s.kernelExtra || "").trim() });
+        jitPreset: s.jitPreset, engTune: s.engTune === "prev" ? "prev" : "new", mitigationsOff: !!s.mitigationsOff, verboseBoot: !!s.verboseBoot, kernelExtra: String(s.kernelExtra || "").trim() });
       // Apply the background-execution choice to the native keep-alive (UserDefaults + re-arm).
       try { if (onDevice() && BG_SEC[s.bgRun] != null) Bridge.call("system", "setBackgroundGrace", { seconds: BG_SEC[s.bgRun] }); } catch (e) {}
       // Mirror the internet + resume toggles into the emulator's own config (it reads

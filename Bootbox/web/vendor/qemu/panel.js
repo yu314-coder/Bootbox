@@ -30,7 +30,7 @@
       ".q64-panel.q64-desk .q64-tabs,.q64-panel.q64-desk .q64-tg{display:none}" +
       ".q64-panel.collapsed{flex-basis:30px;width:30px}" +
       /* iPhone (emulator.js sets .bb-phone): upright = console on top, panel below; sideways = narrower panel */
-      ".bb-phone .q64-panel.q64-desk .q64-hd{display:none}" +
+      ".q64-panel.q64-desk .q64-hd{display:none}" +   /* desktop mode: the header is empty */
       "@media (orientation:portrait){.bb-phone .q64-wrap{flex-direction:column}" +
       ".bb-phone .q64-term{width:100%;height:auto;flex:1 1 0;min-height:0}" +
       ".bb-phone .q64-panel{width:100%;height:auto;flex:0 0 54%;border-left:none;border-top:1px solid #20283a}" +
@@ -200,7 +200,7 @@
     var reBtn = document.createElement("button");
     reBtn.textContent = "🔄";
     reBtn.title = "Reconnect the desktop viewer (fixes frozen input)";
-    reBtn.style.cssText = "position:absolute;top:6px;right:6px;z-index:40;opacity:.8;padding:4px 9px;" +
+    reBtn.style.cssText = "position:absolute;top:6px;right:6px;z-index:40;opacity:.4;padding:2px 7px;" +
       "border-radius:6px;border:1px solid #2f6bdb;background:#16263f;color:#dfe8f5;font-size:14px;";
     reBtn.onclick = function (ev) {
       ev.stopPropagation();
@@ -233,6 +233,7 @@
     setInterval(function () {
       if (guiEl.style.display === "none") return;   // pane hidden — skip the work
       var st = (window.__guiState ? window.__guiState() : "no-rfb");
+      hud.style.display = "";
       if (st === "no-rfb") {
         if (guimsg && guimsg.classList.contains("q64-loadwrap") && guimsg.style.display !== "none") {   // start-up card up
           hud.style.color = "#9fb3d1"; hud.textContent = "🖥️ display: starting…"; return;
@@ -253,6 +254,8 @@
       var now = Date.now();
       if (window.__guiFrameT) hudChangeT = window.__guiFrameT;
       var age = hudChangeT ? Math.round((now - hudChangeT) / 1000) : -1;
+      // Display is up: no strip over the guest's top edge (it covered the guest's own title bars).
+      if (mode === "desktop") { hud.style.display = "none"; return; }
       hud.style.color = "#8fd18f";
       hud.textContent = "🖥️ display: ON · " + dim + (age >= 0 ? " · last update " + age + "s ago" : "") +
         (mode === "desktop" ? "" : " — black = empty desktop; wine windows can take minutes on first run");
