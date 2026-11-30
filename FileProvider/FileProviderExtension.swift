@@ -181,6 +181,8 @@ final class FileProviderExtension: NSFileProviderExtension {
             if fm.fileExists(atPath: dst.path) { try fm.removeItem(at: dst) }
             try fm.copyItem(at: fileURL, to: dst)
             let id = FPLayout.child(name, of: parentItemIdentifier)
+            if parentItemIdentifier.rawValue == "@system" { FPLayout.setPin(name, true) }
+            NSFileProviderManager.default.signalEnumerator(for: parentItemIdentifier) { _ in }
             FPDiag.log("import OK \(id.rawValue)")
             // a system-named file dropped at the top shows up under System Images
             completionHandler(FileProviderItem(identifier: parentItemIdentifier == .rootContainer && FPLayout.isSystemFile(name)
@@ -212,6 +214,7 @@ final class FileProviderExtension: NSFileProviderExtension {
               let u = FPLayout.url(for: itemIdentifier) else { completionHandler(Self.readOnly); return }
         do {
             if fm.fileExists(atPath: u.path) { try fm.removeItem(at: u) }
+            if let (area, name) = FPLayout.split(itemIdentifier.rawValue), area == "@system" { FPLayout.setPin(name, false) }
             FPDiag.log("delete OK \(itemIdentifier.rawValue)")
             completionHandler(nil)
         } catch { completionHandler(error) }
@@ -221,8 +224,17 @@ final class FileProviderExtension: NSFileProviderExtension {
     /// finds them by name).
     private func move(_ id: NSFileProviderItemIdentifier, to parent: NSFileProviderItemIdentifier, name: String,
                       _ completionHandler: @escaping (NSFileProviderItem?, Error?) -> Void) {
-        guard FPLayout.isUserItem(id), let src = FPLayout.url(for: id), FPLayout.acceptsChildren(parent),
+        guard FPLayout.isMovable(id), let src = FPLayout.url(for: id), FPLayout.acceptsChildren(parent),
               let dir = FPLayout.url(for: parent), !name.contains("/"), !FPLayout.isHidden(name) else {
+            completionHandler(nil, Self.readOnly); return
+        }
+        // System Images, Saved States and Logs hold files only (their items are addressed by name).
+        var srcIsDir: ObjCBool = false
+        if FPLayout.isVirtualFolder(parent.rawValue), fm.fileExists(atPath: src.path, isDirectory: &srcIsDir), srcIsDir.boolValue {
+            completionHandler(nil, Self.readOnly); return
+        }
+        // A name Bootbox uses for its own downloads always shows under System Images: don't let a move pretend otherwise.
+        if FPLayout.isBootboxFile(name), parent.rawValue != "@system", dir.standardizedFileURL == FPLayout.imports.standardizedFileURL {
             completionHandler(nil, Self.readOnly); return
         }
         let dst = dir.appendingPathComponent(name)
@@ -233,6 +245,13 @@ final class FileProviderExtension: NSFileProviderExtension {
             if dst.standardizedFileURL != src.standardizedFileURL {
                 if fm.fileExists(atPath: dst.path) { completionHandler(nil, NSFileProviderError(.filenameCollision)); return }
                 try fm.moveItem(at: src, to: dst)
+            }
+            if let (area, old) = FPLayout.split(id.rawValue), area == "@system" { FPLayout.setPin(old, false) }
+            if parent.rawValue == "@system" { FPLayout.setPin(name, true) }
+            else if parent == .rootContainer { FPLayout.setPin(name, false) }
+            // the item left one listing and joined another: have the Files app re-read both
+            for c in Set([FPLayout.parent(of: id), parent, .rootContainer]) {
+                NSFileProviderManager.default.signalEnumerator(for: c) { _ in }
             }
             let newID = FPLayout.child(name, of: parent)
             FPDiag.log("move OK \(id.rawValue)→\(newID.rawValue)")
