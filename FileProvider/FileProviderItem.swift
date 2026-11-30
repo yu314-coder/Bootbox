@@ -29,9 +29,32 @@ enum FPLayout {
 
     /// Downloaded by Bootbox (guest images, engines, the one-tap Windows images): shown under
     /// System Images instead of among your own files.
-    static func isSystemFile(_ n: String) -> Bool {
+    static func isSystemFile(_ n: String) -> Bool { isBootboxFile(n) || pins().contains(n) }
+    /// Bootbox's own downloads, recognised by name (the app finds them by name: they cannot be moved or renamed).
+    static func isBootboxFile(_ n: String) -> Bool {
         n.hasSuffix(".data") || n.hasSuffix(".data.gz") || n.hasSuffix(".wasm.gz") ||
             ["win98.img", "win98.img.gz", "win2000.img", "win2000.img.gz"].contains(n)
+    }
+
+    /// Files YOU moved into System Images. They stay in the imports folder (so the app still finds them as
+    /// your disk images); this list only says which folder the Files app shows them in.
+    static let pinsFile = imports.appendingPathComponent(".bootbox-system-pins")
+    static func pins() -> Set<String> {
+        guard let t = try? String(contentsOf: pinsFile, encoding: .utf8) else { return [] }
+        return Set(t.split(separator: "\n").map(String.init).filter { !$0.isEmpty })
+    }
+    static func setPin(_ name: String, _ on: Bool) {
+        var p = pins()
+        if on { p.insert(name) } else { p.remove(name) }
+        try? FileManager.default.createDirectory(at: imports, withIntermediateDirectories: true)
+        try? p.sorted().joined(separator: "\n").write(to: pinsFile, atomically: true, encoding: .utf8)
+    }
+
+    /// A file that may be moved to another folder: your own, one you put into System Images, a saved state or a log.
+    static func isMovable(_ id: NSFileProviderItemIdentifier) -> Bool {
+        if isUserItem(id) { return true }
+        guard let (area, name) = split(id.rawValue) else { return false }
+        return area == "@system" ? !isBootboxFile(name) : (area == "@states" || area == "@logs")
     }
     /// Never shown: hidden files, unfinished downloads, names that would clash with the virtual folders.
     static func isHidden(_ n: String) -> Bool { n.hasPrefix(".") || n.hasSuffix(".part") || n.hasPrefix("@") }
@@ -81,9 +104,9 @@ enum FPLayout {
         id != .rootContainer && !id.rawValue.hasPrefix("@")
     }
 
-    /// A container new files may be added to: the root or one of your folders.
+    /// A container new files may be added to: the root, one of your folders, or System Images / Saved States / Logs.
     static func acceptsChildren(_ id: NSFileProviderItemIdentifier) -> Bool {
-        if id == .rootContainer { return true }
+        if id == .rootContainer || isVirtualFolder(id.rawValue) { return true }
         guard isUserItem(id), let u = url(for: id) else { return false }
         var dir: ObjCBool = false
         return FileManager.default.fileExists(atPath: u.path, isDirectory: &dir) && dir.boolValue
@@ -152,8 +175,10 @@ final class FileProviderItem: NSObject, NSFileProviderItem {
 
     var capabilities: NSFileProviderItemCapabilities {
         if id == .rootContainer { return [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems] }
-        if isVirtual { return [.allowsReading, .allowsContentEnumerating] }
-        if !FPLayout.isUserItem(id) { return [.allowsReading, .allowsDeleting] }   // Bootbox's own files: open or delete
+        if isVirtual { return [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems] }
+        if !FPLayout.isUserItem(id) {   // Bootbox's own files: open or delete; the rest of these folders can also be moved out
+            return FPLayout.isMovable(id) ? [.allowsReading, .allowsDeleting, .allowsReparenting] : [.allowsReading, .allowsDeleting]
+        }
         return isFolder
             ? [.allowsReading, .allowsContentEnumerating, .allowsAddingSubItems, .allowsDeleting, .allowsRenaming, .allowsReparenting]
             : [.allowsReading, .allowsWriting, .allowsDeleting, .allowsRenaming, .allowsReparenting]
