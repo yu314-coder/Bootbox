@@ -1067,7 +1067,7 @@
             .phone.more .emu-bar #more{background:#1b6fdb;border-color:#3d93f5}
             .phone .emu-keys{padding:5px 6px;gap:5px}
             .phone .emu-keys .kbtn{height:32px;padding:0 10px;min-width:38px}
-            .emu-root.full .emu-bar,.emu-root.full .emu-status{display:none}
+            .emu-root.full .emu-bar,.emu-root.phone.full .emu-status{display:none}
             .emu-keys .kbtn.on2{background:#0067c0;border-color:#1f86e0;color:#fff}
             @media (max-height:500px){.phone .emu-status{display:none}
               .phone .emu-osk button{height:27px}.phone .emu-osk{gap:2px;padding-top:3px}
@@ -1140,7 +1140,7 @@
             <button class="kbtn" id="kctrl" data-k="ctrl">Ctrl</button>
             <button class="kbtn" data-k="ctrlc">^C</button>
             <button class="kbtn" id="kzoom" data-k="zoom" title="Zoom the guest screen: 1× → 1.5× → 2× → 3×">🔍</button>
-            <button class="kbtn" id="kfull" data-k="full" title="Hide / show the top bar">⛶</button>
+            <button class="kbtn" id="kfull" data-k="full" title="Show / hide the top bar (boot menu, stop, save, share, cores)">☰ <span class="wide">Top bar</span></button>
             <span style="flex:1"></span>
             <button class="kbtn" data-k="left">←</button>
             <button class="kbtn" data-k="up">↑</button>
@@ -1152,6 +1152,8 @@
         const status = body.querySelector("#status");
         // ---- Phone layout + zoom ----
         const root = body.querySelector(".emu-root");
+        // The top bar starts hidden (it took room from the guest screen); "☰ Top bar" in the key bar shows it.
+        root.classList.add("full");
         const fitPhone = () => {
           if (!root.isConnected) { window.removeEventListener("resize", fitPhone); return; }
           const p = Math.min(window.innerWidth, window.innerHeight) <= 500;
@@ -1653,7 +1655,7 @@
               // and other indirect jumps last went (indreg 4). Mac WebKit, same moment: CPU-Z 12.8 / 34 -> 15.6 / 36
               // by the third pass (six passes hold), Android CoreMark 2550 -> 3200-3300.
               // UEFI Setup > Advanced > Engine Tuning = "Build 36" keeps the earlier tuning, to compare on a device.
-              { name: "full speed", tune: Object.assign(biosCfg().engTune === "prev" ? { region: 4, indreg: 3 } : { region: 8, indreg: 4, lddeopt: 1 }, fastTci ? { fasttci: 1 } : {}) },
+              { name: "full speed", tune: Object.assign({ region: 8, indreg: 4, lddeopt: 1 }, fastTci ? { fasttci: 1 } : {}) },
               { name: "classic interpreter, modules stored with every block", tune: { lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
               { name: "no TB chaining", tune: { chain: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
               { name: "no TB chaining, no SIMD float/integer inlining", tune: { chain: 0, fpinline: 0, simdinline: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
@@ -2145,7 +2147,7 @@
             if (k === "kbd") return focusKbd();
             if (k === "osk") { if (toggleOsk) toggleOsk(); return; }
             if (k === "zoom") { nextZoom(); return; }
-            if (k === "full") { root.classList.toggle("full"); b.classList.toggle("on2", root.classList.contains("full")); refit(); return; }
+            if (k === "full") { root.classList.toggle("full"); b.classList.toggle("on2", !root.classList.contains("full")); refit(); return; }
             if (k === "ctrl") return setCtrl(!ctrlOn);
             if (qemuTerm) {                                    // 64-bit
               if (guiOn()) {                                   // GUI tab active -> X desktop
