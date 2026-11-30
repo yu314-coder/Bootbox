@@ -400,6 +400,10 @@
           .bm-row{gap:10px;padding:10px}.bm-foot{padding:9px 12px;gap:8px}.bm-btn{padding:9px 12px}.bm-note{max-height:96px}}
         @media (max-height:500px){.bm-top{padding:6px 14px}.bm-mid{padding:6px 10px;gap:6px;justify-content:flex-start}
           .bm-boxhead{display:none}.bm-row{padding:7px 12px}.bm-row .nm .sub{display:none}.bm-note,.bm-keys{display:none}.bm-foot{padding:7px 14px}}
+        /* iPhone: a download / decompress in progress (or its error) moves to the top of the screen, where it
+           is always in view - sideways the note was hidden, upright it sat below the list. */
+        @media (max-width:520px),(max-height:500px){.bm.busy .bm-note,.bm.msg .bm-note{display:block;order:-1;max-height:none;min-height:44px;font-size:13px;flex:none}
+          .bm.busy .bm-cfg,.bm.busy .bm-keys{display:none}}
       </style>
       <div class="bm">
         <div class="bm-top">
@@ -469,7 +473,7 @@
         listEl.appendChild(row);
       });
       const e = entries[sel] || {};
-      if (!busy) noteEl.textContent = e.note || "";
+      if (!busy) { noteEl.textContent = e.note || ""; const b = container.querySelector(".bm"); if (b) b.classList.remove("msg"); }
       cfgEl.innerHTML = e.name ? `<span>⚙ ${esc(cfgLine(e))}</span><button id="bm-cfgbtn">Change</button>` : "";
       const cb = cfgEl.querySelector("#bm-cfgbtn");
       if (cb) cb.onclick = () => { cancelAuto(); hooks.onSetup && hooks.onSetup({ tab: 1 }); };
@@ -547,8 +551,9 @@
       cancelAuto();
       writeCfg({ lastBoot: e.id });
       busy = true; bootBtn.disabled = true;
+      const bmEl = container.querySelector(".bm"); if (bmEl) { bmEl.classList.add("busy"); bmEl.classList.remove("msg"); }
       try { await bootEntry2(e, unattended); }
-      finally { busy = false; if (alive()) { const msg = noteEl.innerHTML; paint(); noteEl.innerHTML = msg; } }   // keep an error on screen
+      finally { busy = false; if (alive()) { const msg = noteEl.innerHTML; paint(); noteEl.innerHTML = msg; if (bmEl) { bmEl.classList.remove("busy"); bmEl.classList.add("msg"); } } }   // keep an error on screen
     }
     async function bootEntry2(e, unattended) {
       // Windows (and other bring-your-own-image) entries: can't be bundled/hosted, so
