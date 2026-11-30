@@ -1067,7 +1067,7 @@
             .phone.more .emu-bar #more{background:#1b6fdb;border-color:#3d93f5}
             .phone .emu-keys{padding:5px 6px;gap:5px}
             .phone .emu-keys .kbtn{height:32px;padding:0 10px;min-width:38px}
-            .emu-root.full .emu-bar,.emu-root.phone.full .emu-status{display:none}
+            .emu-root.full .emu-bar{display:none}
             .emu-keys .kbtn.on2{background:#0067c0;border-color:#1f86e0;color:#fff}
             @media (max-height:500px){.phone .emu-status{display:none}
               .phone .emu-osk button{height:27px}.phone .emu-osk{gap:2px;padding-top:3px}
