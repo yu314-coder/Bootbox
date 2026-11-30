@@ -311,7 +311,12 @@
 
     const Module = self.Module;
     Module.pty = slave;
-    Module.mainScriptUrlOrBlob = new URL(engineModuleBase + "out.js", location.href).href;
+    // The engine glue asks WebKit for a full collection once a second in every thread (engine/gcpatch.py):
+    // without it the code of evicted guest blocks is never freed and the guest falls to a tenth of its
+    // speed after ~12 minutes of new code. It is only proven with share=1 (vCPU threads that return to the
+    // event loop); with sharing off it froze the guest on the Mac, so every other case loads out.js?nogc=1.
+    const engineQuery = (opts.tune && opts.tune.share && !opts.tune.nogc) ? "" : "?nogc=1";
+    Module.mainScriptUrlOrBlob = new URL(engineModuleBase + "out.js" + engineQuery, location.href).href;
     // Diagnostics so a hang/crash is VISIBLE: Emscripten data-load status, QEMU stderr, and abort.
     const toTerm = (t) => { try { xterm.write(String(t).replace(/\n/g, "\r\n") + "\r\n"); } catch (e) {} try { console.log("[qemu]", t); } catch (e2) {} };
     earlyBootStages.forEach((stage) => toTerm("[android] " + stage));
@@ -439,7 +444,7 @@
       import(new URL("vendor/novnc/core/bbdirect.js?v=1", location.href).href).then((m) => { __Direct = m; }).catch(() => {});
     toTerm("[boot] serving=" + location.protocol + " isolated=" + self.crossOriginIsolated + " ram=" + (opts.ram || "?") + "M");
     say("64-bit: loading engine module…");
-    const engineJs = new URL(engineModuleBase + "out.js", location.href).href;
+    const engineJs = new URL(engineModuleBase + "out.js" + engineQuery, location.href).href;
     // Allocate the engine's shared wasm memory HERE, retrying for a while, and hand it to the engine
     // (emscripten uses a pre-made Module.wasmMemory). Switching 64-bit guests reloads the page, and
     // right after that reload WebKit has not yet released the previous guest's memory, so the engine's
