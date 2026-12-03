@@ -148,6 +148,7 @@ runs. The Mac was busy with other work during its runs, so those are on the low 
 | CPU-Z, single / multi thread | **7.5 / 22.8** | **12–17 / 34–40** |
 | sysbench CPU, single / multi thread | **121 / 456** events/s (3.8× scaling) | – |
 | GPU: glmark2 on the Bootbox GPU bridge | **204** | **225–235** |
+| GPU: glmark2, Desktop image v23 (4 December 2026) | – | **1927** (iPad simulator's Safari: 1355) |
 | Android 12 (ARM64) CoreMark | – | **2250–2680** |
 
 The scores hold over ten passes in a row; before build 41 they fell to a tenth after about 12 minutes.
@@ -174,6 +175,11 @@ guest app (OpenGL 2.1 / GLES 2)
   menus and windows on top stay correct.
 - **Frame hand-off does not block the app:** at most two frames are in flight, a newer one replaces
   a waiting one.
+- **No waits per frame** (Desktop image v23). The guest used to ask the X server three times per
+  frame where and how big its window is, and wait for the GPU to finish before starting the next
+  frame; one such question costs about a fifth of a simple frame on the emulated CPU. Position and
+  size are now asked every 100 ms and one frame stays in flight: glmark2 on the same Mac went from
+  225–235 to 1927. Installed images get v23 as an update on the boot menu.
 - **Fallback:** without WebGL2 the guest uses Mesa's software renderer (llvmpipe), where every
   pixel is drawn by the emulated CPU.
 
