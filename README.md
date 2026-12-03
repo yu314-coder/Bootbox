@@ -140,42 +140,55 @@ engine, which few users boot) are fetched on demand.
 
 ## Performance
 
-Measured with the 1.1 engine on an Apple M4 Mac (Linux Desktop guest, 4 vCPUs, Chrome's WebAssembly
-engine) while the Mac was also busy with other work, so these are on the low side.
+Measured with build 44 (1.1), Linux Desktop guest with 8 cores, in WebKit, the engine the iPad
+runs. The Mac was busy with other work during its runs, so those are on the low side.
 
-| Benchmark | Score |
-|---|---|
-| CPU-Z, single / multi thread | **16.2 / 43.2** |
-| 7-Zip, single / multi thread | **295 / 789** MIPS |
-| sysbench CPU, single / multi thread | **192 / 653** events/s |
-| GPU: glmark2 on Mesa llvmpipe (every pixel drawn by the emulated CPU) | **38** (Desktop) · **41–60** (Terminal, depending on how busy the Mac was) |
-| GPU: glmark2 on the Bootbox GPU bridge (guest OpenGL drawn by the device's GPU through WebGL2; WebKit, build 44) | **225–235** |
-| Web benchmark in the Linux browser (1000 = WebKit natively on an M4) | **4–7** (1.0) |
-| Android 12 app launch after resume, Settings / Contacts (WebKit, `am start -W`) | **4.9 s / 2.8 s** |
+| Benchmark | iPad (3 December 2026) | Apple M4 Mac |
+|---|---|---|
+| CPU-Z, single / multi thread | **7.5 / 22.8** | **12–17 / 34–40** |
+| sysbench CPU, single / multi thread | **121 / 456** events/s (3.8× scaling) | – |
+| GPU: glmark2 on the Bootbox GPU bridge | **204** | **225–235** |
+| Android 12 CoreMark | – | **2250–2680** |
 
-WebKit, the engine the iPad runs, is slower than Chrome on the same code: on this Mac the Desktop
-guest with 8 vCPUs scores 12–17 / 34–40 in CPU-Z under WebKit (build 44), and holds that over ten
-passes in a row.
+The scores hold over ten passes in a row; before build 41 they fell to a tenth after about 12 minutes.
 
-On an iPad, the same build and guest (Linux Desktop, 8 cores, 3 December 2026):
+### The GPU bridge
 
-| Benchmark (iPad, build 44) | Score |
-|---|---|
-| CPU-Z, single / multi thread | **7.5 / 22.8** |
-| sysbench CPU, single / multi thread | **121 / 456** events/s (3.8× scaling) |
-| GPU: glmark2 on the Bootbox GPU bridge | **204** |
+Guest OpenGL is drawn by the device's own GPU. The bridge is Bootbox's own code, App Store safe
+(no JIT, public WebKit APIs only), with no virglrenderer and no virgl protocol:
 
-An iPad Air (M3) scored 8.4 / 25.6 in the Terminal with an early 1.1 build.
+```
+guest app (OpenGL 2.1 / GLES 2)
+  → Mesa GL front end (unchanged)
+  → bbgpu Gallium driver in the guest      shaders become GLSL ES 3.00 once, in the guest
+  → command ring + data heap in a PCI BAR  mapped from user space: no kernel driver
+  → bbgpu device in the QEMU engine
+  → renderer on WebGL2 (its own thread, OffscreenCanvas)
+  → WebKit WebGL2 → Metal → GPU
+```
+
+- **Only what WebGL2 really does is reported** to the guest (OpenGL 2.1, GLES 2.0–3.0 class);
+  nothing is emulated on the host. glmark2 shows the renderer as `Bootbox GPU (WebGL2)`.
+- **Frames go straight to the screen.** A GL window is not read back into the guest: the renderer
+  hands each finished frame to the page, which draws it where the window is on the desktop, so
+  menus and windows on top stay correct.
+- **Frame hand-off does not block the app:** at most two frames are in flight, a newer one replaces
+  a waiting one.
+- **Fallback:** without WebGL2 the guest uses Mesa's software renderer (llvmpipe), where every
+  pixel is drawn by the emulated CPU.
+
+Design and protocol: [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
+
+### How the CPU side got here
 
 For scale: a modern native CPU core scores roughly 700–900 in CPU-Z single-thread, so the emulated PC
 runs at a few percent of native. Native QEMU on the same Mac, emulating the same guest without
 WebAssembly, scores 15–22 single-thread, so most of the remaining gap is QEMU's x86 translator rather
-than the WebAssembly layer. Before the changes below, the same CPU-Z test scored 0.59 / 1.48.
-What made the difference, build by build:
+than the WebAssembly layer. What made the difference, build by build:
 
 - **Compiled blocks no longer wait for the garbage collector** (Build 85). Evicted block instances
   stayed counted against the live-instance cap until JavaScript's GC ran, so big guests quietly ran
-  fully interpreted. CPU-Z ×18, glmark2 ×8.
+  fully interpreted. CPU-Z ×18.
 - **Registers in wasm locals, SSE float ops as native wasm, chained blocks** (Builds 86–93).
 - **Compile threshold 10,000 on iPad** (Build 99). WebKit pays a costly module compile per block,
   so first-run code (opening apps and menus, booting) got 2–4× faster.
@@ -193,16 +206,12 @@ What made the difference, build by build:
   optimize; the classic one sometimes stayed slow (2 of 3 test runs were 3–4× slower).
 - **Leaner inlined SSE float ops** (1.1): one NaN test on the result instead of on each input, and no
   upper-lane copy when the destination is also the source.
-- **Bulk string copies** (1.1): `rep movs`/`rep stos` used to cost one block run per iteration;
-  Terminal glmark2 30 → 53 ([note 11](#engineering-notes-the-fun-bugs)).
+- **Bulk string copies** (1.1): `rep movs`/`rep stos` used to cost one block run per iteration
+  ([note 11](#engineering-notes-the-fun-bugs)).
 - **SSE integer ops as WebAssembly SIMD, no register save/reload around SSE helpers** (1.1):
   CPU-Z single-thread about +10% ([note 12](#engineering-notes-the-fun-bugs)).
 - **Android on the fast interpreter** (1.1). Android was the one guest still on the classic loop;
-  with the fast one and the lock-free guest clock, Settings opens in 4.9 s instead of 8.1 s and
-  Contacts in 2.8 s instead of 6.2 s under WebKit.
-- **Guest OpenGL on the device's GPU** (1.1). Bootbox's own GPU bridge (a QEMU device, a Mesa
-  driver in the guest and a WebGL2 renderer in the page) replaces software rendering: glmark2 went
-  from 38 to 200+ ([docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md)).
+  with the fast one and the lock-free guest clock, apps open about twice as fast.
 - **A memory miss no longer leaves compiled code, and hot blocks are compiled together as regions**
   (1.1, build 37): CPU-Z 12.8 → 15.6 under WebKit, Android CoreMark +27%.
 - **No more drop to a tenth of the speed after about 12 minutes** (1.1, build 41). WebKit keeps
@@ -287,9 +296,7 @@ included. The guest is software-emulated because Apple exposes Hypervisor.framew
 Virtualization.framework on macOS, not iPadOS; performance is therefore suitable for the
 Android compatibility testing rather than graphics-heavy games. A cold boot under WebAssembly
 takes many minutes, so Bootbox doesn't do one: the image carries a **snapshot taken at the home
-screen** (captured on four cores) and resumes from it in seconds. After the resume, Settings opens
-in about 5 s and Contacts in about 3 s under WebKit on an M4 Mac (`am start -W`; 1.0 took 8.1 s and
-6.2 s). iPads take about two to three times as long. The image downloads once (~900 MB) and stays
+screen** (captured on four cores) and resumes from it in seconds. The image downloads once (~900 MB) and stays
 outside the app bundle.
 
 Android's own UI is drawn by the emulated CPU, so it can lag while an app starts. The **▤ Shell**
