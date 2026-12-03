@@ -6,8 +6,8 @@
 
 <p align="center">
   A virtual PC for iPad and iPhone. It boots real 64-bit <b>Linux</b> (a desktop with a WebKit browser,
-  or a terminal with Python 3.12 and Wine) and <b>Android 12</b> on a complete x86-64 computer emulated
-  on-device in WebAssembly, with real internet, real multi-core and your files in the Files app.
+  or a terminal with Python 3.12 and Wine) on a complete x86-64 computer and <b>Android 12</b> on an
+  ARM64 one, both emulated on-device in WebAssembly, with real internet, real multi-core and your files in the Files app.
   No jailbreak, no servers, no sign-in.
 </p>
 
@@ -68,7 +68,7 @@ built for learning Linux, scripting, retro computing and experiments.
 │  │  │ web/ — the "firmware" UI (boot menu + UEFI     │  │  │
 │  │  │ setup) and the engines:                        │  │  │
 │  │  │  · QEMU-Wasm x86-64 (SMP, ACPI, virtio, 9p)    │  │  │
-│  │  │  · QEMU-Wasm aarch64 (ARM64, not in the menu)  │  │  │
+│  │  │  · QEMU-Wasm aarch64 (ARM64: Android)          │  │  │
 │  │  │  · v86 (32-bit x86: your own images and ISOs)  │  │  │
 │  │  │  · Boxedwine (Wine in the browser)             │  │  │
 │  │  │  · noVNC (Linux desktop + direct Android UI)   │  │  │
@@ -127,14 +127,14 @@ built for learning Linux, scripting, retro computing and experiments.
 |---|---|---|---|---|
 | **Linux (Desktop)** | x86-64 | **1–8 (default 2)** | Openbox + tint2 desktop · **WebKit web browser** (links can also open in the device's own browser) · PCManFM · terminal · Python 3.12 · **Benchmarks hub** (CPU-Z, 7-Zip, sysbench, glmark2, web) | ~410 MB, once |
 | **Linux (Terminal)** | x86-64 | **1–8 (default 2)** | Alpine · Python 3.12 + pip · real internet · file browser · `mc` · **wine-staging 11.5, esync on by default, warm prefix** | ~310 MB, once |
-| **Android 12 AOSP** | x86-64 | 4 | Full Android framework + ART · System UI · Launcher3 · touch/keyboard · **▤ Shell** (root terminal) · resumes from a home-screen snapshot in seconds · writable `/data` | ~900 MB, once |
+| **Android 12 AOSP** | **ARM64** | 4 | Full Android framework + ART (arm64-v8a, so apps with ARM-only code run) · drawn on the device's GPU · direct multi-touch · Lawnchair home · **▤ Shell** (root terminal) · internet · resumes from a home-screen snapshot in seconds · writable `/data` | ~1 GB, once |
 | **Your own images** | i686 (v86) | 1 | Import `.iso`/`.img` (for example your own Windows install media) via the Files app; paired save-states resume in ~1 s | — |
 
 The **app itself is ~68 MB.** Guest images are **not bundled** — each system downloads
 once from GitHub Releases and is cached (delete it in the Files app › Bootbox › System Images, or
 UEFI Setup › Storage, to reclaim space). The
-64-bit engines ship inside the app, but the multi-hundred-MB rootfs images (and the ARM64
-engine, which few users boot) are fetched on demand.
+64-bit engines (x86-64 for Linux, ARM64 for Android) ship inside the app; the multi-hundred-MB
+guest images are fetched on demand.
 
 ---
 
@@ -148,7 +148,7 @@ runs. The Mac was busy with other work during its runs, so those are on the low 
 | CPU-Z, single / multi thread | **7.5 / 22.8** | **12–17 / 34–40** |
 | sysbench CPU, single / multi thread | **121 / 456** events/s (3.8× scaling) | – |
 | GPU: glmark2 on the Bootbox GPU bridge | **204** | **225–235** |
-| Android 12 CoreMark | – | **2250–2680** |
+| Android 12 (ARM64) CoreMark | – | **2250–2680** |
 
 The scores hold over ten passes in a row; before build 41 they fell to a tenth after about 12 minutes.
 
@@ -279,31 +279,33 @@ core emulation: idle, startup, memory, and the engine tax.
 
 ### Full Android 12 on iPadOS
 
-The Android option is a real **64-bit x86-64 AOSP userspace**, not the older JavaScript
-APK compatibility harness. Android init, Binder/HwBinder/VndBinder, ART, Package Manager,
-System UI and Launcher3 all run inside Bootbox's full-system QEMU-Wasm VM. A real ext4
-virtio userdata disk supplies Android's required security xattrs, so `/data` behaves like
-an Android device rather than a temporary browser filesystem.
+The Android option is a real **ARM64 (arm64-v8a) AOSP userspace**, the same architecture as phones,
+so apps that ship only ARM native code install and run. Android init, Binder/HwBinder/VndBinder,
+ART, Package Manager, System UI and the Lawnchair home screen all run inside a full-system
+QEMU-Wasm virtual machine: the aarch64 build of the Bootbox engine, with 4 cores and 1280 MB of
+RAM. There is no container runtime in the guest: a small initramfs prepares the devices and
+starts Android's own `init`. The system is a read-only SquashFS, and a real ext4 virtio userdata
+disk gives `/data` the security xattrs Android requires.
 
-ReDroid's compositor publishes a linear software framebuffer to a small Android-side VNC
-bridge. The bridge maps the buffer directly, sends ZRLE-compressed updates to noVNC, and
-injects browser touch/keyboard events through a virtual Android input device. That avoids
-running an X11 desktop or repeatedly copying frames through EGL, which keeps the UI usable
-under software CPU emulation.
+- **Drawn on the device's GPU.** SurfaceFlinger and every app render through the
+  [Bootbox GPU bridge](#the-gpu-bridge) (Mesa in the guest, WebGL2 in the page) instead of a
+  software renderer on the emulated CPU.
+- **Direct touch.** Finger events go straight to a virtio multi-touch screen in the guest, with
+  on-screen Back / Home / Recents buttons and a dot that shows where a touch landed.
+- **Internet and the right time** are set up when Android resumes; developer options are enabled.
+- **Resumes instead of booting.** A cold boot under WebAssembly takes many minutes, so the image
+  carries a **snapshot taken at the home screen** (captured on four cores) and resumes from it in
+  seconds. Compressed memory (zram) keeps more apps alive in the fixed RAM.
+- **▤ Shell** opens a root Android shell beside the screen: the app speaks adb's wire protocol
+  (`vendor/qemu/adbshell.js`) to the guest's `adbd` through the in-app network stack, so
+  `am start -n com.android.settings/.Settings`, `pm list packages` or `logcat` stay responsive
+  while Android is busy.
 
 This is **AOSP**, so Google Play, Google Mobile Services and Play certification are not
 included. The guest is software-emulated because Apple exposes Hypervisor.framework and
-Virtualization.framework on macOS, not iPadOS; performance is therefore suitable for the
-Android compatibility testing rather than graphics-heavy games. A cold boot under WebAssembly
-takes many minutes, so Bootbox doesn't do one: the image carries a **snapshot taken at the home
-screen** (captured on four cores) and resumes from it in seconds. The image downloads once (~900 MB) and stays
-outside the app bundle.
-
-Android's own UI is drawn by the emulated CPU, so it can lag while an app starts. The **▤ Shell**
-button (1.1) opens a root Android shell beside it, drawn by the iPad: the app speaks adb's wire
-protocol (`vendor/qemu/adbshell.js`) to the guest's `adbd` through the in-app network stack, so
-commands like `am start -n com.android.settings/.Settings`, `pm list packages` or `logcat` stay
-responsive while Android is busy.
+Virtualization.framework on macOS, not iPadOS: there is no native ARM execution, every guest
+instruction is translated to WebAssembly, so it suits trying apps rather than graphics-heavy
+games. The image downloads once (about 1 GB) and stays outside the app bundle.
 
 ### Python that actually works
 - `pip install` is backed by **uv** (a static Rust resolver — no slow Python import tree)
@@ -397,9 +399,9 @@ Bootbox/                    Swift host app
                                 pre-warm), panel.js (terminal/GUI/Files panes),
                                 adbshell.js (adb client for Android's ▤ Shell)
     vendor/qemu-aload/          x86-64 engine (patched QEMU-Wasm, -g-stripped) + loader
-    vendor/qemu-aarch64/        ARM64 engine loader (engine wasm + rootfs download on demand)
+    vendor/qemu-aarch64/        ARM64 engine (Android)
     vendor/qemu-desktop/        desktop-guest loader (shares the x86-64 engine binary)
-    vendor/qemu-android/        Android guest QEMU arguments (runs on the shared x86-64 engine)
+    vendor/qemu-android/        Android guest QEMU arguments (runs on the ARM64 engine)
     vendor/v86/                 v86 (32-bit x86 in wasm)
     vendor/boxedwine/           Boxedwine
     vendor/novnc/               noVNC (guest GUI)
@@ -448,13 +450,14 @@ images. The Dockerfiles live in `ubuntu-build/`:
 | `Dockerfile.base` → `Dockerfile.pw` | Alpine + Python 3.12 + pip/uv + Wine + Xvnc + TUI tools (+ constraints, timeouts) | x86-64 console guest |
 | `Dockerfile.desktop` | Alpine + Openbox/tint2 desktop + WebKitGTK browser (`bbweb`) + benchmarks | x86-64 desktop guest |
 | `Dockerfile.arm64` | aarch64 Alpine + Python | ARM64 guest |
-| `Dockerfile.android64` | Android 12 x86-64 + direct-framebuffer VNC/input bridge | Android guest |
+| `android-arm/` + `android-gpu/` + `Dockerfile.android-vnc-arm64` | Android 12 ARM64: kernel config, initramfs, GPU overlay, display bridge, snapshot capture | Android guest |
 
-The Android build additionally applies
-[`ubuntu-build/android64-container2wasm.patch`](ubuntu-build/android64-container2wasm.patch)
-to the `lowpower` container2wasm branch. It adds Android kernel/Binder support, a SquashFS
-guest root, and a writable ext4 userdata virtio disk. Exact build and artifact details are
-in [`ubuntu-build/README.android64.md`](ubuntu-build/README.android64.md).
+The Android image is assembled without container2wasm: a Linux 6.1 arm64 kernel, the ReDroid
+arm64 userspace as a SquashFS root, Mesa with the Bootbox GPU driver, and a warm snapshot captured
+with native QEMU. The recipe is in
+[`ubuntu-build/android-arm/README.md`](ubuntu-build/android-arm/README.md) and
+[`ubuntu-build/android-gpu/README.md`](ubuntu-build/android-gpu/README.md). (`Dockerfile.android64`
+and `README.android64.md` describe the earlier x86-64 Android guest.)
 
 Two small public forks carry the fixes that make multi-core, low-power and small binaries
 possible (single-purpose branches over the upstream pins — diff them to see exactly what
