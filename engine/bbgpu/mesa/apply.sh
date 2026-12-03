@@ -21,3 +21,57 @@ for F in "$M/src/gallium/auxiliary/target-helpers/inline_sw_helper.h" "$M/src/ga
 done
 F="$M/src/gallium/auxiliary/target-helpers/sw_helper.h"
 grep -c "bbgpu" "$M/meson_options.txt" "$M/meson.build" "$M/src/gallium/meson.build" "$M/src/gallium/targets/dri/meson.build" "$F"
+# Software-winsys front end (drisw), when the driver is bbgpu:
+#  - a swap no longer waits until the GPU has finished the frame (the driver keeps one frame in flight itself:
+#    bbgpu_flush_frontbuffer waits for the previous present), so the app builds frame N+1 while N is drawn;
+#  - the drawable's size is asked from the X server every 100 ms, not at every frame (one round trip per frame).
+F="$M/src/gallium/frontends/dri/drisw.c"
+grep -q "bb_is_bbgpu" "$F" || python3 - "$F" <<'PY'
+import sys
+p = sys.argv[1]; s = open(p).read()
+def rep(a, b):
+    global s
+    assert a in s, a
+    s = s.replace(a, b, 1)
+rep('''static void
+drisw_update_drawable_info(struct dri_drawable *drawable)
+{
+   int x, y;
+''', '''static bool
+bb_is_bbgpu(struct dri_screen *screen)
+{
+   static struct pipe_screen *known; static bool is;
+   struct pipe_screen *ps = screen->base.screen;
+   if (ps != known) {
+      const char *n = ps->get_name ? ps->get_name(ps) : NULL;
+      is = n && !strncmp(n, "Bootbox GPU", 11);
+      known = ps;
+   }
+   return is;
+}
+
+static void
+drisw_update_drawable_info(struct dri_drawable *drawable)
+{
+   int x, y;
+   if (bb_is_bbgpu(drawable->screen)) {
+      static struct dri_drawable *last; static int64_t last_ns;
+      int64_t t = os_time_get_nano();
+      if (drawable == last && drawable->w > 0 && drawable->h > 0 && t - last_ns < 100000000)
+         return;
+      last = drawable; last_ns = t;
+   }
+''')
+rep('''      screen->base.screen->fence_finish(screen->base.screen, ctx->st->pipe,
+                                        fence, OS_TIMEOUT_INFINITE);
+      screen->base.screen->fence_reference(screen->base.screen, &fence, NULL);
+      drisw_copy_to_front(ctx->st->pipe, drawable, ptex);''', '''      if (!bb_is_bbgpu(screen))
+         screen->base.screen->fence_finish(screen->base.screen, ctx->st->pipe,
+                                           fence, OS_TIMEOUT_INFINITE);
+      screen->base.screen->fence_reference(screen->base.screen, &fence, NULL);
+      drisw_copy_to_front(ctx->st->pipe, drawable, ptex);''')
+if '"util/os_time.h"' not in s:
+    rep('#include "dri_query_renderer.h"', '#include "dri_query_renderer.h"\n#include <string.h>\n#include "util/os_time.h"')
+open(p, 'w').write(s)
+PY
+grep -c "bb_is_bbgpu" "$F"

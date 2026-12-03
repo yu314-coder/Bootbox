@@ -48,6 +48,20 @@ emulated CPU) -> noVNC. Now:
   memory); when the viewer goes away the driver removes the key and reads frames back again.
 Mac (Chrome): glmark2 build 400x300 24 fps (read-back) -> 230-260 fps, guest CPU ~9%.
 
+## No per-frame waits (desktop image v23, Dec 2026)
+A frame of a simple scene cost the guest three round trips to the X server and one full wait for the GPU:
+- the driver asked the X server for the window's geometry and screen position at every present (two round
+  trips; one round trip between two guest processes costs about a fifth of such a frame on the emulated CPU);
+- Mesa's software winsys (`drisw`) asked for the drawable's size at every frame (one more);
+- `drisw_swap_buffers` waited for the frame's fence before presenting, so the app never built frame N+1 while
+  the GPU drew frame N.
+Now the position and the size are asked every 100 ms (`bbgpu_present.c`, and a `drisw.c` patch in
+`mesa/apply.sh` that applies only when the screen is bbgpu), and a swap does not wait: the driver's own
+`flush_frontbuffer` already waits for the previous present, which keeps exactly one frame in flight.
+glmark2 (clear + build, 320x240), old and new driver alternated in one boot on a heavily loaded Mac:
+96-128 / 66-100 FPS -> 1600-2300 / 560-1040 FPS; `--validate` passes; iPad simulator Safari scores 1355.
+The image keeps the old driver's ELF build id, so the shader cache filled at image build stays valid.
+
 ## Protocol (v1)
 BAR layout: `[0, 4 KB)` registers + ring indices, `[4 KB, 4 MB)` command ring, `[4 MB, BAR end)` heap.
 Doorbell = 32-bit write to register `KICK` (QEMU MMIO callback wakes the GPU thread).

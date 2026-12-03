@@ -16,6 +16,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 #include <xcb/xcb.h>
 #include "pipe/p_context.h"
 #include "dri_drawable.h"
@@ -116,7 +117,12 @@ static uint32_t find_window(struct dri_drawable *dd, unsigned w, unsigned h)
 }
 
 #define MAXWIN 16
-static struct { void *dd; uint32_t xid; unsigned w, h; bool keyed; } wins[MAXWIN];
+static struct { void *dd; uint32_t xid; unsigned w, h; bool keyed; int x, y; uint64_t checked_ns; } wins[MAXWIN];
+
+/* Asking the X server where the window is costs two round trips (two switches to the X server and back): on
+ * the emulated CPU that was most of a frame of a simple scene. A window moves rarely: ask every 100 ms. */
+#define BBGPU_WHERE_NS 100000000ull
+static uint64_t mono_ns(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (uint64_t)t.tv_sec * 1000000000ull + t.tv_nsec; }
 
 static int slot_for(void *dd, unsigned w, unsigned h)
 {
@@ -134,6 +140,7 @@ static int slot_for(void *dd, unsigned w, unsigned h)
    wins[free_slot].xid = xid;
    wins[free_slot].w = w; wins[free_slot].h = h;
    wins[free_slot].keyed = false;
+   wins[free_slot].checked_ns = 0;
    return xid ? free_slot : -1;
 }
 
@@ -155,10 +162,16 @@ bool bbgpu_present_where(void *context_private, unsigned w, unsigned h, uint32_t
    uint8_t depth;
    if (i < 0)
       return false;
+   uint64_t now = mono_ns();
+   if (wins[i].keyed && wins[i].checked_ns && now - wins[i].checked_ns < BBGPU_WHERE_NS) {
+      *win = wins[i].xid; *x = wins[i].x; *y = wins[i].y;
+      return true;
+   }
    if (!window_at(wins[i].xid, w, h, &depth, x, y)) {   /* gone or resized under us: find it again */
       wins[i].dd = NULL;
       return false;
    }
+   wins[i].x = *x; wins[i].y = *y; wins[i].checked_ns = now;
    if (!wins[i].keyed) {
       set_key(wins[i].xid, depth, true);
       wins[i].keyed = true;
