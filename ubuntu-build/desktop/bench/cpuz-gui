@@ -8,6 +8,12 @@
 if pgrep -f cpuz_x64 >/dev/null 2>&1; then pkill -f cpuz_x64; timeout 20 wineserver -k 2>/dev/null; sleep 2; fi
 mkdir -p /root/cpuz && cp -n /opt/cpuz/* /root/cpuz/ 2>/dev/null; cd /root/cpuz || exit 1
 export LIBGL_ALWAYS_SOFTWARE=1 WINEESYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES="winemenubuilder.exe=d"
+# mimalloc instead of musl's allocator: CPU-Z maps and unmaps small blocks all through its detection, and
+# every round is page faults on the emulated CPU. Measured Dec 2026, warm starts in one boot, alternated
+# three times: window in 54-58 s instead of 67-68 s, CPU-Z's kernel time 7 s instead of 14 s.
+for m in /usr/lib/libmimalloc-insecure.so.2 /usr/lib/libmimalloc-insecure.so.2.1 /usr/lib/libmimalloc.so.2; do
+  [ -e "$m" ] && { export LD_PRELOAD="$m"; break; }
+done
 (
   # look every 3 s: `xdotool search --sync` busy-waits (45 s of CPU for it and as much for the X server
   # while Wine starts, measured Dec 2026: the window came up 37 s sooner without it)
