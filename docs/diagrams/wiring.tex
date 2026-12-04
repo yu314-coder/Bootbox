@@ -1,5 +1,5 @@
-% How a guest's CPU and GPU are wired to the iPad. Build: pdflatex wiring.tex; sips -s format png wiring.pdf --out wiring.png
-\documentclass[tikz,border=12pt]{standalone}
+% How a guest's CPU and GPU are wired to the iPad. Build: pdflatex wiring.tex; sips -s format png wiring.pdf --out wiring.png, then flatten onto white (GitHub dark mode)
+\documentclass[tikz,border=0pt]{standalone}
 \renewcommand{\familydefault}{\sfdefault}
 \usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
 \definecolor{guest}{HTML}{E8F1FD}  \definecolor{guestl}{HTML}{2F6BDB}
@@ -21,6 +21,9 @@
   ttl/.style={font=\bfseries\small},
 ]
 
+% solid white page so the picture reads on a dark page too
+\fill[white] (-70mm,10mm) rectangle (183mm,-193mm);
+\clip (-63mm,3mm) rectangle (176mm,-186mm);
 % bands (drawn first): guest, engine, host
 \fill[guest, draw=guestl, rounded corners=5pt, line width=0.8pt] (-52mm,-8mm) rectangle (172mm,-58mm);
 \fill[eng,   draw=engl,   rounded corners=5pt, line width=0.8pt] (-52mm,-63mm) rectangle (172mm,-131mm);
