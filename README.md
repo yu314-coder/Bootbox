@@ -148,7 +148,7 @@ runs. The Mac was busy with other work during its runs, so those are on the low 
 | CPU-Z, single / multi thread | **7.5 / 22.8** | **12–17 / 34–40** |
 | sysbench CPU, single / multi thread | **121 / 456** events/s (3.8× scaling) | – |
 | GPU: glmark2 on the Bootbox GPU bridge | **204** | **225–235** |
-| GPU: glmark2, Desktop image v23 (4 December 2026) | – | **1927** (iPad simulator's Safari: 1355) |
+| GPU: glmark2, Desktop image v23 / v24 (4 December 2026) | – | **8155 / 8502** with the Mac idle (1927 with the Mac busy; iPad simulator's Safari, busy: 1355) |
 | Android 12 (ARM64) CoreMark | – | **2250–2680** |
 
 The scores hold over ten passes in a row; before build 41 they fell to a tenth after about 12 minutes.
@@ -179,7 +179,12 @@ guest app (OpenGL 2.1 / GLES 2)
   frame where and how big its window is, and wait for the GPU to finish before starting the next
   frame; one such question costs about a fifth of a simple frame on the emulated CPU. Position and
   size are now asked every 100 ms and one frame stays in flight: glmark2 on the same Mac went from
-  225–235 to 1927. Installed images get v23 as an update on the boot menu.
+  225–235 to 1927 with the Mac busy, about 8200 with it idle.
+- **Buffer memory is reused** (Desktop image v24). Programs that draw from vertex arrays in their
+  own memory made the driver allocate a fresh 1 MB buffer every couple of frames, and each fresh
+  buffer cost about 250 page faults in the guest kernel (70% of the frame). Freed buffers are now
+  kept for the next one of the same size: glmark2 `build:use-vbo=false` went from 139 to about
+  1800 frames per second. Installed images get v24 as an update on the boot menu.
 - **Fallback:** without WebGL2 the guest uses Mesa's software renderer (llvmpipe), where every
   pixel is drawn by the emulated CPU.
 
