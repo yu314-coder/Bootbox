@@ -77,6 +77,24 @@ built for learning Linux, scripting, retro computing and experiments.
 └────────────────────────────────────────────────────────────┘
 ```
 
+### How a guest's CPU and GPU reach the iPad
+
+![How guest code and guest OpenGL reach the iPad's CPU and GPU](docs/diagrams/wiring.png)
+
+- **CPU (left).** QEMU translates each piece of guest code once. A block first runs in a fast
+  interpreter that counts its runs; after 10,000 runs it becomes a small WebAssembly module (up to 8
+  blocks joined as a region), which WebKit compiles to ARM64 code. Each guest core is one Web Worker
+  thread.
+- **Screen (middle).** Guest memory is one shared WebAssembly memory, so the app page reads the
+  desktop's pixels straight out of it and draws them on its canvas.
+- **GPU (right).** The guest keeps Mesa's OpenGL front end; Bootbox's own driver writes draw commands
+  into a memory region the device in QEMU reads directly, and a renderer thread replays them as
+  WebGL2 calls, which WebKit runs on Metal. Finished frames go on top of the desktop at the
+  window's position.
+
+The diagram's source is [docs/diagrams/wiring.tex](docs/diagrams/wiring.tex) (TikZ); the GPU side is
+described in [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
+
 ---
 
 ## What's new in 1.1

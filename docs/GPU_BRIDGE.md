@@ -15,6 +15,10 @@ guest app (OpenGL 2.1 / GLES 2-3)
   -> WebKit WebGL2 -> Metal -> GPU
 ```
 
+The same path next to the CPU and screen paths (source: [diagrams/wiring.tex](diagrams/wiring.tex)):
+
+![CPU, screen and GPU wiring](diagrams/wiring.png)
+
 ## Why these choices
 - **No kernel driver.** The device exposes one PCI BAR backed by host memory (rings + upload/readback heap).
   The guest driver mmaps `/sys/bus/pci/devices/<bbgpu>/resource2` (root, like the rest of the guest).
