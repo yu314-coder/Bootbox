@@ -41,6 +41,8 @@ final class BrowserBridge: NSObject, WKNavigationDelegate {
             tabs.values.forEach { $0.isHidden = true }; respond(true, true)
         default: respond(false, "unknown browser action: \(action)")
         }
+        // the full-screen overlay over a running guest (emulator.js openHostBrowser) takes the hardware keyboard
+        KeyCaptureViewController.suspended = tabs.contains { $0.key.hasPrefix("hb") && !$0.value.isHidden }
     }
 
     private func makeTab(id: String) -> WKWebView {
