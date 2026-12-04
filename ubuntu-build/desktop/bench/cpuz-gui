@@ -2,14 +2,17 @@
 # cpuz-gui - CPU-Z's window under Wine (Apps menu > CPU-Z (window)).
 # CPU-Z's kernel driver cannot load under Wine, so CPU-Z stops at "The error code 0x45A (1114) occured
 # during initialization. Do you want to display the error log file?". Answer No for the user: CPU-Z
-# then runs normally without the driver. xdotool --sync waits in one process (no polling spawns).
+# then runs normally without the driver.
 . /usr/local/lib/bb-hold.sh 2>/dev/null
 # One CPU-Z at a time ("Mutex failed" otherwise): close the open one first.
 if pgrep -f cpuz_x64 >/dev/null 2>&1; then pkill -f cpuz_x64; timeout 20 wineserver -k 2>/dev/null; sleep 2; fi
 mkdir -p /root/cpuz && cp -n /opt/cpuz/* /root/cpuz/ 2>/dev/null; cd /root/cpuz || exit 1
 export LIBGL_ALWAYS_SOFTWARE=1 WINEESYNC=1 WINEDEBUG=-all WINEDLLOVERRIDES="winemenubuilder.exe=d"
 (
-  w=$(timeout 300 xdotool search --sync --limit 1 --name '^CPU-Z Error$' 2>/dev/null | head -1)
+  # look every 3 s: `xdotool search --sync` busy-waits (45 s of CPU for it and as much for the X server
+  # while Wine starts, measured Dec 2026: the window came up 37 s sooner without it)
+  w=; n=0
+  while [ -z "$w" ] && [ $n -lt 100 ]; do sleep 3; n=$((n + 1)); w=$(xdotool search --limit 1 --name '^CPU-Z Error$' 2>/dev/null | head -1); done
   [ -n "$w" ] || exit 0
   sleep 0.5
   xdotool windowactivate --sync "$w" 2>/dev/null
