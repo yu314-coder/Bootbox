@@ -840,15 +840,6 @@
     host.style.cssText = "width:100%;height:100%;";
     pane.appendChild(host);
     gui.appendChild(pane); gui.appendChild(btn);
-    // 🌐 Web (1.2): the device's own browser over the Android screen. A page in Android's emulated WebView
-    // takes minutes; the same page in the iPad's WebKit takes a moment. Android keeps running behind it.
-    const web = document.createElement("button");
-    web.textContent = "🌐 Web";
-    web.title = "Open the device's own browser (fast) - Android keeps running behind it";
-    web.style.cssText = btn.style.cssText; web.style.right = "128px";
-    gui.appendChild(web);
-    web.onclick = (ev) => { ev.stopPropagation(); openHostBrowser("", "Android"); };
-    web.addEventListener("pointerdown", (ev) => ev.stopPropagation(), true);
     let term = null, sess = null, open = false;
     const fit = () => {
       try {
@@ -1749,7 +1740,7 @@
               // Desktop v14+: Linux's Web opens pages in the app's native Browser (the iPad's own WebKit,
               // ~300x the emulated one). run.js writes /share/.bootbox/native-web for the guest's launcher
               // and hands its console request (OSC 7777 "open;<url>") to onGuestOpenUrl.
-              nativeWeb: g.id === "x64pwd" && !!(window.Bridge && Bridge.onDevice),
+              nativeWeb: false,   // 1.2 (3): Web in the Linux desktop is the guest's own browser again
               onGuestOpenUrl: (u) => openHostBrowser(String(u || "").trim()),
               onStatus: (m) => { try { status.textContent = m; } catch (e) {} },
               onReady: (r) => {
