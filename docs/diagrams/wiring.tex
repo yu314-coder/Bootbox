@@ -1,0 +1,80 @@
+% How a guest's CPU and GPU are wired to the iPad. Build: pdflatex wiring.tex; sips -s format png wiring.pdf --out wiring.png
+\documentclass[tikz,border=12pt]{standalone}
+\renewcommand{\familydefault}{\sfdefault}
+\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\definecolor{guest}{HTML}{E8F1FD}  \definecolor{guestl}{HTML}{2F6BDB}
+\definecolor{eng}{HTML}{FFF4DE}    \definecolor{engl}{HTML}{C8871A}
+\definecolor{host}{HTML}{E9F7EC}   \definecolor{hostl}{HTML}{2E8B4A}
+\definecolor{mem}{HTML}{F3E9FB}    \definecolor{meml}{HTML}{7B3FB5}
+\begin{document}
+\hyphenpenalty=10000 \exhyphenpenalty=10000 \tolerance=10000 \emergencystretch=3em
+\begin{tikzpicture}[scale=3, transform shape,
+  font=\footnotesize, >={Stealth[length=2.2mm]},
+  box/.style={draw=#1!80!black, fill=white, rounded corners=2pt, align=center, text width=50mm, minimum height=9.5mm, inner sep=2.5pt, line width=0.5pt},
+  gbox/.style={box=guestl}, ebox/.style={box=engl}, hbox/.style={box=hostl},
+  mbox/.style={box=meml, fill=mem},
+  note/.style={font=\scriptsize, align=left, text=black!70},
+  lab/.style={font=\scriptsize\itshape, text=black!65, align=center, fill=white, inner sep=1pt},
+  band/.style={draw=#1, fill=#1!0, rounded corners=5pt, line width=0.8pt, inner sep=8pt},
+  flow/.style={->, line width=0.7pt},
+  side/.style={->, line width=0.6pt, dashed, black!65},
+  ttl/.style={font=\bfseries\small},
+]
+
+% bands (drawn first): guest, engine, host
+\fill[guest, draw=guestl, rounded corners=5pt, line width=0.8pt] (-52mm,-8mm) rectangle (172mm,-58mm);
+\fill[eng,   draw=engl,   rounded corners=5pt, line width=0.8pt] (-52mm,-63mm) rectangle (172mm,-131mm);
+\fill[host,  draw=hostl,  rounded corners=5pt, line width=0.8pt] (-52mm,-136mm) rectangle (172mm,-182mm);
+\node[font=\bfseries\scriptsize, text=guestl!70!black, rotate=90] at (-56mm,-33mm) {INSIDE THE GUEST};
+\node[font=\bfseries\scriptsize, text=engl!70!black, rotate=90, align=center] at (-57.5mm,-97mm) {BOOTBOX ENGINE\\QEMU compiled to WebAssembly};
+\node[font=\bfseries\scriptsize, text=hostl!70!black, rotate=90] at (-56mm,-159mm) {iPadOS};
+\node[ttl] at (0,-3mm) {CPU: how guest code runs};
+\node[ttl] at (72mm,-3mm) {Screen};
+\node[ttl] at (138mm,-3mm) {GPU: how guest OpenGL is drawn};
+% ---------------------------------------------------------------- CPU column (x = 0)
+\node[gbox] (prog) at (0,-22mm) {Guest program\\{\scriptsize x86-64 (Linux) or ARM64 (Android) machine code}};
+\node[ebox] (tcg) at (0,-73mm) {QEMU translator (TCG)\\{\scriptsize guest code $\rightarrow$ blocks of TCG operations}};
+\node[ebox, text width=40mm] (tci) at (-24mm,-94mm) {Cold block: fast interpreter\\{\scriptsize runs it and counts the runs; hot after 10\,000}};
+\node[ebox, text width=40mm] (wgen) at (24mm,-94mm) {Hot block:\\WebAssembly module\\{\scriptsize up to 8 blocks joined as a region; SSE float and SIMD inline}};
+\node[ebox] (mmu) at (0,-119mm) {Guest memory access\\{\scriptsize software TLB inline; a miss goes back to the interpreter}};
+\node[hbox] (jsc) at (0,-148mm) {WebKit WebAssembly compilers\\{\scriptsize baseline (BBQ) $\rightarrow$ optimizing (OMG) $\rightarrow$ ARM64 code}};
+\node[hbox] (core) at (0,-170mm) {iPad CPU cores\\{\scriptsize one Web Worker thread per guest core (up to 8)}};
+\draw[flow] (prog) -- node[lab, pos=0.42] {first run of each piece of code} (tcg);
+\draw[flow] (tcg.south) -- ++(0,-3.5mm) -| (tci.north);
+\draw[flow] (tcg.south) -- ++(0,-3.5mm) -| (wgen.north);
+\draw[flow] (tci.east) -- (wgen.west);
+\draw[flow] (tci.south) -- ++(0,-5mm) -| ($(mmu.north)+(-8mm,0)$);
+\draw[flow] (wgen.south) -- ++(0,-5mm) -| ($(mmu.north)+(8mm,0)$);
+\draw[flow] (wgen.east) -- ++(4mm,0) |- node[lab, pos=0.40, rotate=90] {\texttt{new WebAssembly.Module}} (jsc.east);
+\draw[flow] (jsc) -- (core);
+\node[lab] at (0,-159mm) {public WebKit API only: no JIT entitlement};
+% ---------------------------------------------------------------- GPU column (x = 138)
+\node[gbox] (app) at (138mm,-16mm) {Guest OpenGL program\\{\scriptsize glmark2, games, Android apps (OpenGL 2.1, GLES 2--3)}};
+\node[gbox] (mesa) at (138mm,-31mm) {Mesa OpenGL front end\\{\scriptsize unchanged}};
+\node[gbox] (drv) at (138mm,-47mm) {Bootbox GPU driver (Gallium)\\{\scriptsize shaders: NIR $\rightarrow$ GLSL ES 3.00, once each}};
+\node[mbox] (ring) at (138mm,-74mm) {Command ring + data heap\\{\scriptsize one PCI memory region the guest program maps itself: no kernel driver}};
+\node[ebox] (dev) at (138mm,-94mm) {Bootbox GPU device (in QEMU)\\{\scriptsize reads the commands straight from that memory}};
+\node[ebox] (rend) at (138mm,-117mm) {Renderer thread\\{\scriptsize Web Worker with an OffscreenCanvas: replays the commands as WebGL2 calls}};
+\node[hbox] (webgl) at (138mm,-148mm) {WebKit WebGL2 $\rightarrow$ Metal};
+\node[hbox] (gpu) at (138mm,-170mm) {iPad GPU};
+\draw[flow] (app) -- (mesa); \draw[flow] (mesa) -- (drv);
+\draw[flow] (drv) -- node[lab] {draw commands, vertices, textures} (ring);
+\draw[flow] (ring) -- (dev); \draw[flow] (dev) -- (rend);
+\draw[flow] (rend) -- node[lab] {WebGL2 calls} (webgl);
+\draw[flow] (webgl) -- (gpu);
+\draw[side] (rend.east) -- ++(5mm,0) |- (drv.east);
+\node[lab, rotate=90] at (169.2mm,-84mm) {``finished up to here'' marks};
+% ---------------------------------------------------------------- screen column (x = 72)
+\node[gbox, text width=38mm] (x) at (72mm,-22mm) {Guest desktop\\{\scriptsize Xorg or Android's compositor}};
+\node[mbox, text width=38mm] (ram) at (72mm,-94mm) {Guest RAM + engine state\\{\scriptsize one shared WebAssembly memory}};
+\node[hbox, text width=38mm] (page) at (72mm,-148mm) {App page: screen canvas\\{\scriptsize desktop pixels, GPU frames on top}};
+\node[hbox, text width=38mm] (screen) at (72mm,-170mm) {iPad screen};
+\draw[flow] (x) -- node[lab, pos=0.3] {desktop pixels (virtio-gpu)} (ram);
+\draw[flow] (ram) -- node[lab, pos=0.72] {read directly by the page} (page);
+\draw[flow] (rend.west) -- ++(-9mm,0) |- (page.east);
+\node[lab, align=center] at (101mm,-141mm) {finished frame\\+ window position};
+\draw[flow] (page) -- (screen);
+\draw[side] (mmu.east) -| ($(ram.south)+(-10mm,0)$);
+\node[lab] at (62mm,-116.6mm) {loads and stores};
+\end{tikzpicture}
+\end{document}
