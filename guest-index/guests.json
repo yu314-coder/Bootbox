@@ -3,6 +3,53 @@
  "guests": {
   "linux-desktop": [
    {
+    "v": 24,
+    "api": 1,
+    "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v24/qemu-desktop24-rootfs.data.gz",
+    "name": "qemu-desktop24-rootfs-1232902080.data.gz",
+    "size": 421772897,
+    "mb": 402,
+    "rawSize": 1232902080,
+    "files": [
+     {
+      "filename": "/pack/bios-256k.bin",
+      "start": 0,
+      "end": 262144
+     },
+     {
+      "filename": "/pack/bzImage",
+      "start": 262144,
+      "end": 4087744
+     },
+     {
+      "filename": "/pack/efi-virtio.rom",
+      "start": 4087744,
+      "end": 4248512
+     },
+     {
+      "filename": "/pack/kvmvapic.bin",
+      "start": 4248512,
+      "end": 4257728
+     },
+     {
+      "filename": "/pack/linuxboot_dma.bin",
+      "start": 4257728,
+      "end": 4259264
+     },
+     {
+      "filename": "/pack/rootfs.bin",
+      "start": 4259264,
+      "end": 1232862656
+     },
+     {
+      "filename": "/pack/vgabios-stdvga.bin",
+      "start": 1232862656,
+      "end": 1232902080
+     }
+    ],
+    "notes": "GPU: programs that draw from vertex arrays in their own memory are about 10 times faster (no page faults per frame)"
+   },
+   {
     "v": 23,
     "api": 1,
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v23/qemu-desktop23-rootfs.data.gz",

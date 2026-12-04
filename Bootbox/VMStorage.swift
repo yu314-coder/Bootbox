@@ -104,6 +104,8 @@ enum VMStorage {
         "qemu-desktop21-rootfs-1216733120.data",
         "qemu-desktop22-rootfs-1216733120.data.gz",
         "qemu-desktop22-rootfs-1216733120.data",
+        "qemu-desktop23-rootfs-1232902080.data.gz", // desktop v23 → v24 (GPU driver reuses buffer memory)
+        "qemu-desktop23-rootfs-1232902080.data",
         "qemu-android64-warm4-2038076444.data.gz",  // Android v4 → v5 (build 93)
         "qemu-android64-warm4-2038076444.data",
         "qemu-android64-warm5-2161126625.data.gz",  // Android v5 → v6 (build 95)

@@ -277,6 +277,42 @@ static bool bbgpu_is_format_supported(struct pipe_screen *screen, enum pipe_form
 }
 
 /* ---- resources ---- */
+/* Buffer copies of 64 KB and more are kept for the next buffer of the same size. The C library maps such
+ * blocks fresh every time, and a fresh block costs a page fault per 4 KB when it is first written: with
+ * vertex arrays in client memory Mesa's stream uploader makes a new 1 MB buffer every couple of frames, and
+ * 70% of the frame went to those faults in the guest kernel. A reused block is not cleared (the contents of
+ * a new GL buffer are undefined; the block only ever held this process's own buffer data). */
+#define SHADOW_KEEP 8
+#define SHADOW_MIN (64u << 10)
+#define SHADOW_MAX (8u << 20)
+static struct { uint8_t *p; uint32_t size; } shadow_kept[SHADOW_KEEP];
+static pthread_mutex_t shadow_lock = PTHREAD_MUTEX_INITIALIZER;
+
+static uint8_t *shadow_get(uint32_t size)
+{
+   if (size >= SHADOW_MIN && size <= SHADOW_MAX) {
+      uint8_t *p = NULL;
+      pthread_mutex_lock(&shadow_lock);
+      for (int i = 0; i < SHADOW_KEEP && !p; i++)
+         if (shadow_kept[i].p && shadow_kept[i].size == size) { p = shadow_kept[i].p; shadow_kept[i].p = NULL; }
+      pthread_mutex_unlock(&shadow_lock);
+      if (p)
+         return p;
+   }
+   return CALLOC(1, size ? size : 1);
+}
+
+static void shadow_put(uint8_t *p, uint32_t size)
+{
+   if (p && size >= SHADOW_MIN && size <= SHADOW_MAX) {
+      pthread_mutex_lock(&shadow_lock);
+      for (int i = 0; i < SHADOW_KEEP; i++)
+         if (!shadow_kept[i].p) { shadow_kept[i].p = p; shadow_kept[i].size = size; p = NULL; break; }
+      pthread_mutex_unlock(&shadow_lock);
+   }
+   FREE(p);
+}
+
 static struct pipe_resource *bbgpu_resource_create(struct pipe_screen *screen, const struct pipe_resource *templ)
 {
    struct bbgpu_screen *bs = bbgpu_screen(screen);
@@ -288,7 +324,7 @@ static struct pipe_resource *bbgpu_resource_create(struct pipe_screen *screen, c
    pipe_reference_init(&r->base.reference, 1);
    r->id = bbgpu_new_id(bs->dev);
    if (templ->target == PIPE_BUFFER) {
-      r->shadow = CALLOC(1, templ->width0 ? templ->width0 : 1);
+      r->shadow = shadow_get(templ->width0);
       BBGPU_CMD(bs->dev, BBGPU_OP_RES_CREATE, r->id, BBGPU_TARGET_BUFFER, 0, templ->width0, 1, 1, 1, templ->bind);
       return &r->base;
    }
@@ -315,7 +351,10 @@ static void bbgpu_resource_destroy(struct pipe_screen *screen, struct pipe_resou
       bs->winsys->displaytarget_unmap(bs->winsys, r->dt);
    if (r->dt)
       bs->winsys->displaytarget_destroy(bs->winsys, r->dt);
-   FREE(r->shadow);
+   if (pres->target == PIPE_BUFFER)
+      shadow_put(r->shadow, pres->width0);
+   else
+      FREE(r->shadow);
    FREE(r);
 }
 

@@ -57,7 +57,7 @@
       base: "vendor/qemu-desktop/", engineBase: "vendor/qemu-aload/", url: "", ram: 1536, gui: true,
       tune: { max: 40000, tsc: 1, lazywasm: 1, share: 1, gcmem: 300, regtier: 200000 }, fastTci: true, cpuModelId: "Bootbox x86-64 (emulated in WebAssembly)",
       gpu: true, directDisplay: true,   // same reason as x64pw
-      pack: { key: "linux-desktop", v: 23, api: [1, 1] } },
+      pack: { key: "linux-desktop", v: 24, api: [1, 1] } },
     // directDisplay (desktop v21 + build 24 engine): the guest's Xorg draws on a virtio GPU and the viewer reads
     // that screen straight from the engine's memory; pointer and keys go to a virtio tablet + keyboard through the
     // engine's input mailbox (bbdirect.js). No VNC server, no encoding, no network hop. Needs the GPU bridge (its
@@ -138,8 +138,10 @@
       // v23 (Dec 2026): GPU bridge driver without per-frame waits - the window position is asked from the X
       // server every 100 ms (was two round trips per frame) and a swap no longer waits for the GPU to finish
       // (one frame in flight): glmark2 on the same Mac, same boot, about 100 -> 500-2300 frames per second.
-      { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v23/qemu-desktop23-rootfs.data.gz",
-        name: "qemu-desktop23-rootfs-1232902080.data.gz", mb: 402, size: 421772554 },
+      // v24 (Dec 2026): the driver reuses the memory of freed buffers - drawing from client vertex arrays
+      // no longer takes a page fault per 4 KB every frame (glmark2 build:use-vbo=false 139 -> about 1800).
+      { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v24/qemu-desktop24-rootfs.data.gz",
+        name: "qemu-desktop24-rootfs-1232902080.data.gz", mb: 402, size: 421772897 },
     ] },
     // Android is a full AOSP x86_64 userspace on Bootbox's QEMU guest kernel.
     // The rootfs is download-on-demand; the x86_64 engine is shared with Linux.
