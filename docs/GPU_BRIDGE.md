@@ -97,3 +97,19 @@ Versioned by a `PROTO_VERSION` register; caps (formats, limits) are read from a 
 
 If Mesa's Gallium interface turns out to be the obstacle (size, guest CPU cost of its front end), the
 fallback is a fully original guest GL library speaking the same protocol.
+
+## Buffer memory is reused (desktop image v24, Dec 2026)
+
+A survey of every glmark2 scene on v23 showed most at 1500-4400 frames per second and `build:use-vbo=false`
+at 139. That scene draws from vertex arrays in the program's own memory, so Mesa's stream uploader sends about
+500 KB per frame and creates a new 1 MB buffer every couple of frames. The driver keeps a CPU copy of each
+buffer; the C library maps a block of that size fresh every time, and a fresh block costs a page fault per 4 KB
+when it is first written: 112,000 faults in 6 s, 70% of the run in the guest kernel (`busybox time -v`).
+The driver never waited for the renderer in that scene.
+
+`bbgpu_screen.c` now keeps up to 8 freed copies of 64 KB to 8 MB and hands one of the same size to the next
+buffer, without clearing it (the contents of a new GL buffer are undefined). Same boot, old and new driver
+alternated: 139 -> 1770-2070. The other scenes did not change; `--validate` passes. The scenes that remain
+slow (`buffer`, `ideas`, `desktop`) spend their time in the program and in Mesa on the emulated CPU, not in
+the bridge.
+
