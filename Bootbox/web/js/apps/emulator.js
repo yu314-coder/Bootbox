@@ -840,6 +840,15 @@
     host.style.cssText = "width:100%;height:100%;";
     pane.appendChild(host);
     gui.appendChild(pane); gui.appendChild(btn);
+    // 🌐 Web (1.2): the device's own browser over the Android screen. A page in Android's emulated WebView
+    // takes minutes; the same page in the iPad's WebKit takes a moment. Android keeps running behind it.
+    const web = document.createElement("button");
+    web.textContent = "🌐 Web";
+    web.title = "Open the device's own browser (fast) - Android keeps running behind it";
+    web.style.cssText = btn.style.cssText; web.style.right = "128px";
+    gui.appendChild(web);
+    web.onclick = (ev) => { ev.stopPropagation(); openHostBrowser("", "Android"); };
+    web.addEventListener("pointerdown", (ev) => ev.stopPropagation(), true);
     let term = null, sess = null, open = false;
     const fit = () => {
       try {
@@ -935,7 +944,7 @@
   // UNDER the emulator - tapping Web did nothing (build 113 fix): there the page opens in a full-screen
   // overlay with one native WebKit view (browser bridge) and a Close button back to the guest.
   let hostBrowser = null, hostBrowserEvents = false;
-  function openHostBrowser(u) {
+  function openHostBrowser(u, guestName) {
     const q = u.trim();
     const url = !q ? "https://duckduckgo.com/" : /^https?:\/\//i.test(q) ? q
       : (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(q) && !q.includes(" ")) ? "https://" + q
@@ -951,21 +960,29 @@
     ov.style.cssText = "position:fixed;inset:0;z-index:9500;background:#fff;display:flex;flex-direction:column;" +
       "font:600 14px system-ui,sans-serif";
     ov.innerHTML = '<div style="display:flex;gap:8px;align-items:center;padding:8px 10px;background:#eef2f8;border-bottom:1px solid #d9dee7">' +
-      '<button data-a="close" style="height:32px;padding:0 14px;border-radius:8px;border:0;background:#0067c0;color:#fff;font:inherit">✕ Back to Linux</button>' +
+      '<button data-a="close" style="height:32px;padding:0 14px;border-radius:8px;border:0;background:#0067c0;color:#fff;font:inherit">✕ Back to ' + (guestName || "Linux") + '</button>' +
       '<button data-a="back" style="height:32px;width:36px;border-radius:8px;border:1px solid #d9dee7;background:#fff;font:inherit">‹</button>' +
       '<button data-a="forward" style="height:32px;width:36px;border-radius:8px;border:1px solid #d9dee7;background:#fff;font:inherit">›</button>' +
       '<button data-a="reload" style="height:32px;width:36px;border-radius:8px;border:1px solid #d9dee7;background:#fff;font:inherit">⟳</button>' +
-      '<span data-t style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#5b5f66;font-weight:500"></span></div>' +
+      '<input data-t type="text" inputmode="url" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="Search or type an address" ' +
+      'style="flex:1;min-width:0;height:32px;padding:0 10px;border-radius:8px;border:1px solid #d9dee7;background:#fff;color:#1b1f24;font:500 14px system-ui,sans-serif"></div>' +
       '<div data-v style="flex:1"></div>';
     document.body.appendChild(ov);
     const view = ov.querySelector("[data-v]"), title = ov.querySelector("[data-t]");
-    title.textContent = url;
+    // the address field (1.2): typed keys must not reach the guest's keyboard handlers
+    const toUrl = (t) => { t = t.trim(); return !t ? "" : /^https?:\/\//i.test(t) ? t : (/^[\w-]+(\.[\w-]+)+(\/\S*)?$/.test(t) && !t.includes(" ")) ? "https://" + t : "https://duckduckgo.com/?q=" + encodeURIComponent(t); };
+    title.value = url;
+    ["keydown", "keyup", "keypress", "input", "pointerdown", "touchstart"].forEach((n) => title.addEventListener(n, (e) => {
+      e.stopPropagation();
+      if (n === "keydown" && e.key === "Enter") { const t = toUrl(title.value); if (t) { Bridge.call("browser", "navigate", { id, url: t }); title.blur(); } }
+    }));
+    title.addEventListener("focus", () => { try { title.select(); } catch (e) {} });
     const rect = () => { const r = view.getBoundingClientRect(); return { x: r.left, y: r.top, w: r.width, h: r.height }; };
     const fit = () => Bridge.call("browser", "setFrame", { id, rect: rect() });
     hostBrowser = { id, title };
     if (!hostBrowserEvents && Bridge.onEvent) {   // (the bridge has no off(): one listener for every overlay)
       hostBrowserEvents = true;
-      Bridge.onEvent("browser:state", (s) => { if (hostBrowser && s && s.id === hostBrowser.id) hostBrowser.title.textContent = s.title || s.url || ""; });
+      Bridge.onEvent("browser:state", (s) => { if (hostBrowser && s && s.id === hostBrowser.id) { if (document.activeElement !== hostBrowser.title) hostBrowser.title.value = s.url || s.title || ""; } });
     }
     Bridge.call("browser", "open", { id, url, rect: rect() });
     window.addEventListener("resize", fit);

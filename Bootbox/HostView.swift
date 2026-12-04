@@ -110,7 +110,10 @@ final class KeyCaptureViewController: UIViewController {
     @objc private func reassert() { becomeFirstResponder() }   // keep capturing after soft-kbd / backgrounding
 
     // MARK: - key commands (one action for every key we forward to the guest)
-    override var keyCommands: [UIKeyCommand]? { Self.commands }
+    /// Set by BrowserBridge while the full-screen native browser (ids "hb…") covers the guest: keys then go
+    /// to the browser page / its address field instead of the guest behind it.
+    static var suspended = false
+    override var keyCommands: [UIKeyCommand]? { Self.suspended ? nil : Self.commands }
 
     private static let commands: [UIKeyCommand] = {
         var cmds: [UIKeyCommand] = []
