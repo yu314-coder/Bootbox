@@ -1,6 +1,16 @@
 [
  {
   "guest": "linux-desktop",
+  "v": 25,
+  "api": 1,
+  "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v25/qemu-desktop25-rootfs.data.gz",
+  "name": "qemu-desktop25-rootfs-1232902080.data.gz",
+  "size": 421771260,
+  "loadjs": "Bootbox/web/vendor/qemu-desktop/load.js",
+  "notes": "CPU-Z (window) opens sooner; the Internet menu has one Web browser entry"
+ },
+ {
+  "guest": "linux-desktop",
   "v": 24,
   "api": 1,
   "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v24/qemu-desktop24-rootfs.data.gz",
