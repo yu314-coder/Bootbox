@@ -573,14 +573,17 @@
     }
   }
 
-  // Direct-display desktop width: 768 high and as wide as the screen's shape (landscape iPads are wider than
-  // 4:3), so the desktop fills the screen instead of sitting between black bars. 1024..1440, multiple of 8.
-  function directWidth() {
+  // Direct-display desktop size, shaped like the guest pane so the desktop fills it instead of sitting
+  // between bars. Sideways: 768 high, 1024..1440 wide. Upright (iPhone, an iPad held upright): 928 wide
+  // (the image's terminal windows are up to ~900 wide; at 768 they hung off the right edge), 1024..1648
+  // high - a sideways desktop there used only the middle third of the screen. Multiples of 8.
+  function directSize() {
     try {
-      const w = window.innerWidth, h = window.innerHeight;
-      if (!(w > 0 && h > 0) || w <= h) return 1024;
-      return Math.max(1024, Math.min(1440, Math.round(768 * w / h / 8) * 8));
-    } catch (e) { return 1024; }
+      const w = window.innerWidth, h = window.innerHeight - 96;   // (less the key bar and the status line)
+      if (!(w > 0 && h > 0)) return [1024, 768];
+      if (w >= h) return [Math.max(1024, Math.min(1440, Math.round(768 * w / h / 8) * 8)), 768];
+      return [928, Math.max(1024, Math.min(1648, Math.round(928 * h / w / 8) * 8))];
+    } catch (e) { return [1024, 768]; }
   }
 
   // Fetch + gunzip a bundled .gz into an ArrayBuffer (for instant-boot snapshots).
@@ -1920,7 +1923,7 @@
               cpuFlags: !g.android ? biosCpuFlags() : undefined,
               kernelArgs: !g.android ? biosKernelArgs() : undefined,
               extraArgs: g.gpu && cfg().gpu !== "off"
-                ? ["-device", "bbgpu"].concat(g.directDisplay ? ["-vga", "none", "-device", "virtio-gpu-pci,xres=" + directWidth() + ",yres=768",
+                ? ["-device", "bbgpu"].concat(g.directDisplay ? ["-vga", "none", "-device", "virtio-gpu-pci,xres=" + directSize()[0] + ",yres=" + directSize()[1],
                     "-device", "virtio-tablet-pci", "-device", "virtio-keyboard-pci"] : [])
                 : undefined,
               directDisplay: !!(g.directDisplay && g.gpu && cfg().gpu !== "off"),

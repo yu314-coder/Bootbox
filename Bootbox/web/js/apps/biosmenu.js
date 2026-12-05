@@ -288,8 +288,14 @@
         .fw-top{padding-top:6px;padding-bottom:6px}.fw-foot{padding-top:6px;padding-bottom:6px}.fw-btn{min-height:34px}
         .u2-tabs{padding-top:6px}
       }
+      .fw-brand,.fw-sub,#fw-clock{white-space:nowrap}
+      @media (max-width:620px){ #fw-clock{display:none} }   /* iPhone upright: the header wrapped onto three lines */
       @media (max-width:520px){
-        .fw-foot{gap:8px;padding-left:12px;padding-right:12px}.fw-foot .fw-btn{padding:0 10px;font-size:13px;white-space:nowrap;min-width:0;flex:0 1 auto}
+        /* the three footer buttons overlapped each other: the unsaved marker gets its own row, buttons share the next */
+        .fw-foot{gap:8px;padding-left:12px;padding-right:12px;flex-wrap:wrap}.fw-foot .fw-grow{display:none}
+        .fw-foot .fw-dirty{flex:1 0 100%}.fw-foot .fw-dirty:empty{display:none}
+        .fw-foot .fw-btn{padding:0 12px;font-size:13.5px;white-space:nowrap;flex:1 1 auto}
+        .fw-top{padding-left:14px;padding-right:14px;gap:8px}.fw-brand{gap:7px}
         .u2-tabs{padding:10px 12px 0}.u2-body{margin:0 12px}
         .u2-row{padding:8px 12px;gap:10px}
         .u2-lab small{white-space:normal}
@@ -672,6 +678,8 @@
     // Reflect the real background-grace setting (lives in native UserDefaults, not the JS config).
     const BG_SEC = { "About 30 s": 30, "Off": 0 };
     let store = null, dev = null, storeLoading = onDevice(), armed = null, armTimer = null, busyDel = false;
+    // "this iPad" / "this iPhone" in the texts below
+    const devWord = () => (dev && /iPhone|iPod/i.test(dev.model || "")) || (!dev && /iPhone/.test(navigator.userAgent)) ? "iPhone" : "iPad";
     async function refreshStore() {
       storeLoading = true; if (alive()) paint();
       store = await loadStore(); storeLoading = false;
@@ -701,7 +709,7 @@
                isSystemFile(f.name) ? "Downloaded by Bootbox. Delete it to free space; it is downloaded again the next time you boot that system." :
                "Your file in the Files app › Bootbox. Deleting it here removes it from the device.") });
       const out = [
-        { t: "sep", label: "This iPad" },
+        { t: "sep", label: "This " + devWord() },
         { t: "meter", used, free: store.free, total: store.total },
         { t: "sep", label: "System images (" + sysF.length + ")" },
       ];
@@ -723,8 +731,8 @@
     // Fields shown on both Main (Quick Setup) and Advanced: one setting, two places.
     function coresField() {
       return { t: "stepper", label: "CPU Cores", key: "cores", min: 1, max: 8, step: 1,
-            sub: dev && dev.perfCores ? "this iPad has " + dev.perfCores + " fast cores — " + Math.min(8, dev.perfCores) + " recommended" : "Linux (Desktop & Terminal)",
-            help: "Each emulated core runs on its own iPad core. " + (dev && dev.perfCores ? "This iPad has " + dev.perfCores + " performance cores and " + dev.effCores + " efficiency cores: up to " + dev.perfCores + " vCPUs all run on fast cores; more land on efficiency cores, which are several times slower, so single-thread speed drops and multi-thread gains little. " : "Cores beyond the iPad's performance cores land on its slower efficiency cores. ") + "More cores also run hotter and use more battery; 1 = battery saver. Linux (Desktop & Terminal) only, on the next boot. Android always uses 4 (its snapshot) and your own 32-bit images (v86) use 1." };
+            sub: dev && dev.perfCores ? "this " + devWord() + " has " + dev.perfCores + " fast cores — " + Math.min(8, dev.perfCores) + " recommended" : "Linux (Desktop & Terminal)",
+            help: "Each emulated core runs on its own " + devWord() + " core. " + (dev && dev.perfCores ? "This " + devWord() + " has " + dev.perfCores + " performance cores and " + dev.effCores + " efficiency cores: up to " + dev.perfCores + " vCPUs all run on fast cores; more land on efficiency cores, which are several times slower, so single-thread speed drops and multi-thread gains little. " : "Cores beyond the iPad's performance cores land on its slower efficiency cores. ") + "More cores also run hotter and use more battery; 1 = battery saver. Linux (Desktop & Terminal) only, on the next boot. Android always uses 4 (its snapshot) and your own 32-bit images (v86) use 1." };
     }
     function isaField() {
       return { t: "select", label: "Instruction Set", sub: "Linux (Desktop & Terminal)", key: "isaChoice", opts: ["all", "std", "custom"], render: v => ({ all: "All", std: "Standard", custom: "Custom" })[v],
@@ -751,7 +759,7 @@
           { t: "sep", label: "Quick Setup" },
           { t: "action", label: inUse ? "Recommended Settings ✓" : "Use Recommended Settings", act: "recommend", icon: "gear",
             sub: (inUse ? "in use: " : "") + rec.cores + " cores · all instructions · fast engine" + (safeLevel() ? " · engine reset" : ""),
-            help: "One tap to the settings measured fastest here: " + rec.cores + " CPU cores (" + (dev && dev.perfCores ? "this iPad's " + dev.perfCores + " performance cores" : "a safe number for any iPad") + "), every x86 instruction set, the Fast interpreter, compile threshold 10000 and automatic RAM" + (safeLevel() ? ", and the engine back at full speed after an earlier crash" : "") + ". Your network, power and boot choices are kept. Save & Exit to apply." },
+            help: "One tap to the settings measured fastest here: " + rec.cores + " CPU cores (" + (dev && dev.perfCores ? "this " + devWord() + "'s " + dev.perfCores + " performance cores" : "a safe number for any device") + "), every x86 instruction set, the Fast interpreter, compile threshold 10000 and automatic RAM" + (safeLevel() ? ", and the engine back at full speed after an earlier crash" : "") + ". Your network, power and boot choices are kept. Save & Exit to apply." },
           coresField(),
           isaField(),
           ...(s.isaChoice === "custom" ? [{ t: "action", label: "Choose Instructions…", act: "tab:1",
@@ -832,7 +840,7 @@
         { t: "action", label: "File-sync diagnostics", act: "diag", help: "What the Files app integration sees: the files in the Bootbox folder, the registered location and the extension's activity log." },
         { t: "action", label: "Reset the Files location", act: "fpreset", help: "Re-register Bootbox in the Files app (your files are kept). Use it if the Bootbox location stops updating." },
         { t: "sep", label: "Benchmarks" },
-        { t: "action", label: "Web benchmark on this iPad", act: "webbench", help: "Runs the JavaScript / DOM / canvas benchmark natively in this device's web view — the same page the Linux desktop's browser runs emulated (1000 = an M4 Mac)." },
+        { t: "action", label: "Web benchmark on this " + devWord(), act: "webbench", help: "Runs the JavaScript / DOM / canvas benchmark natively in this device's web view — the same page the Linux desktop's browser runs emulated (1000 = an M4 Mac)." },
       ];
       // Save & Exit  (+ UEFI-style "Boot Override" straight into a system)
       return [
