@@ -119,7 +119,8 @@ final class SystemBridge: NSObject {
             return (size, alloc)
         }
         func list(_ dir: URL, _ area: String) -> [[String: Any]] {
-            let urls = (try? fm.contentsOfDirectory(at: dir, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
+            // (resolved: the URL listing does not follow a folder that is itself a symlink)
+            let urls = (try? fm.contentsOfDirectory(at: dir.resolvingSymlinksInPath(), includingPropertiesForKeys: keys, options: [.skipsHiddenFiles])) ?? []
             return urls.map { u in
                 let rv = try? u.resourceValues(forKeys: Set(keys))
                 let isDir = rv?.isDirectory ?? false

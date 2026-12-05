@@ -15,7 +15,7 @@ import Foundation
 /// match is deleted and reported as a failure — so a poisoned cache self-heals
 /// on the next boot instead of bricking the guest.
 final class Downloader: NSObject, URLSessionDownloadDelegate {
-    private struct Job { let name: String; let dest: URL; let expectedSize: Int64 }
+    private struct Job { let name: String; let dest: URL; let expectedSize: Int64; let task: URLSessionDownloadTask; var lastEmit: TimeInterval = 0 }
     private var jobs: [Int: Job] = [:]
     private let lock = NSLock()
 
@@ -26,15 +26,36 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
     /// `expectedSize` > 0 enforces the exact final byte count (0 = don't check).
     func start(url: URL, name: String, dest: URL, expectedSize: Int64 = 0) {
         let task = session.downloadTask(with: url)
-        lock.lock(); jobs[task.taskIdentifier] = Job(name: name, dest: dest, expectedSize: expectedSize); lock.unlock()
+        lock.lock(); jobs[task.taskIdentifier] = Job(name: name, dest: dest, expectedSize: expectedSize, task: task); lock.unlock()
         task.resume()
+    }
+
+    /// A download of `name` is running (the page asked again, e.g. after leaving the download screen and
+    /// coming back): its progress events keep arriving, a second transfer of the same file must not start.
+    func isActive(_ name: String) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        return jobs.values.contains { $0.name == name }
+    }
+
+    /// Stop the download of `name` (the Cancel button). The page gets the usual failed "done" event.
+    func cancel(_ name: String) -> Bool {
+        lock.lock(); let hit = jobs.values.filter { $0.name == name }; lock.unlock()
+        hit.forEach { $0.task.cancel() }
+        return !hit.isEmpty
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask,
                     didWriteData bytesWritten: Int64, totalBytesWritten: Int64,
                     totalBytesExpectedToWrite: Int64) {
-        lock.lock(); let job = jobs[downloadTask.taskIdentifier]; lock.unlock()
-        guard let job else { return }
+        // At most ~5 events a second: URLSession reports every few KB, and each event is a script call
+        // into the page (hundreds a second on a fast connection).
+        let now = Date().timeIntervalSinceReferenceDate
+        lock.lock()
+        var job = jobs[downloadTask.taskIdentifier]
+        let due = job != nil && (now - job!.lastEmit >= 0.2 || totalBytesWritten == totalBytesExpectedToWrite)
+        if due { job!.lastEmit = now; jobs[downloadTask.taskIdentifier] = job }
+        lock.unlock()
+        guard let job, due else { return }
         HostEvents.emit("downloadProgress", [
             "name": job.name,
             "received": totalBytesWritten,
@@ -65,7 +86,9 @@ final class Downloader: NSObject, URLSessionDownloadDelegate {
         guard let job else { return }
         var ok = (error == nil) && FileManager.default.fileExists(atPath: job.dest.path)
         var why = error?.localizedDescription ?? ""
-        if ok, let http = task.response as? HTTPURLResponse, http.statusCode != 200 {
+        if (error as NSError?)?.code == NSURLErrorCancelled { why = "cancelled" }
+        // (a refused download never reaches `dest`, so `ok` is already false here: still say why)
+        if error == nil, let http = task.response as? HTTPURLResponse, http.statusCode != 200 {
             ok = false; why = "server returned HTTP \(http.statusCode)"
         }
         if ok, job.expectedSize > 0 {

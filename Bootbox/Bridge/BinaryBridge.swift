@@ -6,6 +6,9 @@ import Foundation
 final class BinaryBridge {
 
     private lazy var downloader = Downloader()
+    /// Images being expanded right now (by destination name): a second request joins the running one.
+    private var expanding = Set<String>()
+    private let expandLock = NSLock()
 
     func handle(_ action: String, _ payload: [String: Any], _ respond: @escaping (Bool, Any?) -> Void) {
         switch action {
@@ -31,8 +34,12 @@ final class BinaryBridge {
                 }
                 try? FileManager.default.removeItem(at: dest)   // wrong size → re-download
             }
+            if downloader.isActive(name) { return respond(true, ["started": true, "name": name, "joined": true]) }
             downloader.start(url: url, name: name, dest: dest, expectedSize: expected)
             respond(true, ["started": true, "name": name])
+        case "cancelDownload":
+            guard let name = payload["name"] as? String else { return respond(false, "bad args") }
+            respond(true, ["cancelled": downloader.cancel(name)])
         case "gunzip":
             // Expand a downloaded `.img.gz` (e.g. the GUI Arch image) into a raw
             // `.img` the LocalServer can Range-stream to v86. Fire-and-forget with
@@ -49,9 +56,13 @@ final class BinaryBridge {
                 try? FileManager.default.removeItem(at: srcURL)   // a leftover .gz is dead weight
                 return respond(true, ["cached": true, "name": dstName])
             }
+            expandLock.lock(); let running = expanding.contains(dstName); expandLock.unlock()
+            if running { return respond(true, ["started": true, "name": dstName, "joined": true]) }
             guard FileManager.default.fileExists(atPath: srcURL.path) else { return respond(false, "source not found") }
+            expandLock.lock(); expanding.insert(dstName); expandLock.unlock()
             respond(true, ["started": true, "name": dstName])
             DispatchQueue.global(qos: .utility).async {
+                defer { self.expandLock.lock(); self.expanding.remove(dstName); self.expandLock.unlock() }
                 // Inflate into a `.part` temp and atomically rename to the final name
                 // only on success. A multi-GB decompress can be interrupted — iOS
                 // suspends/kills the app if it is backgrounded mid-stream — and that

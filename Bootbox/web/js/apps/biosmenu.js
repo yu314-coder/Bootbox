@@ -24,7 +24,7 @@
       note: "64-bit (x86_64) Alpine Linux in a terminal — cores 1–8 in UEFI Setup. Python 3.12 + pip, Wine (32 & 64-bit .exe) and real internet. Terminal on the LEFT; the panel on the RIGHT has quick buttons and shows graphical output when you start an X app or a Wine .exe. Downloaded once (~310 MB), then the guest disk is read straight from this device's storage as needed." },
     { id: "android64", name: "Android", sub: "Android 12 ARM64 · runs ARM apps · GPU-accelerated · Pixel-style launcher · quad-core", icon: "🤖", svg: "android", tag: "ANDROID", dlMB: 986,
       guest: "android64", ram: 1280,
-      note: "Android 12 for ARM64 (arm64-v8a), so apps with ARM-only native code run. 4 emulated cores; every screen is drawn on the iPad's GPU (Bootbox GPU bridge). It resumes from a snapshot taken at the home screen (Lawnchair launcher, Back / Home / Recents buttons), so it opens in seconds instead of a multi-minute cold boot. Touch the screen directly — touches go straight to Android's touchscreen and a dot shows each finger at once; ⌨ Type for text. Downloaded once (~1 GB). No Google Play." },
+      note: "Android 12 for ARM64 (arm64-v8a), so apps with ARM-only native code run. 4 emulated cores; every screen is drawn on the iPad's GPU (Bootbox GPU bridge). It resumes from a snapshot taken at the home screen (Lawnchair launcher, Back / Home / Recents buttons), so it opens in seconds instead of a multi-minute cold boot. Touch the screen directly — touches go straight to Android's touchscreen and a dot shows each finger; ⌨ Keyboard types text. Downloaded once (~1 GB). No Google Play." },
   ];
 
   // Every x86 feature the 64-bit Linux guests get with "All instructions" (QEMU 8.2's TCG emulates all of them,
@@ -379,7 +379,10 @@
           border-radius:5px;background:#13325a;color:#9fd0ff}
         .bm-row.setup{margin-top:4px;border-top:1px dashed #1d3a59;border-radius:0 0 9px 9px}
         .bm-row.setup .tag{background:#3a2c5a;color:#d8c2ff}
-        .bm-note{width:min(720px,94%);color:#88a8cc;font-size:12px;min-height:32px;max-height:64px;overflow-y:auto;line-height:1.4;text-align:center}
+        .bm-note{width:min(720px,94%);color:#88a8cc;font-size:12.5px;min-height:32px;max-height:64px;overflow-y:auto;line-height:1.5;text-align:center;flex:none}
+        @media (min-height:640px){.bm-note{max-height:160px}}   /* room for the whole description: it was cut mid-sentence */
+        .bm-free{color:#5f80a8;font-size:12px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+        .bm-row .nm{min-width:0}
         .bm-keys{color:#5f80a8;font-size:12px;letter-spacing:.3px}
         .bm-foot{display:flex;align-items:center;gap:12px;padding:12px 22px;border-top:1px solid #15314f;background:#070f1c}
         .bm-count{color:#ffce6b;font-size:13px}
@@ -422,6 +425,7 @@
         </div>
         <div class="bm-foot">
           <span class="bm-count" id="bm-count"></span>
+          <span class="bm-free" id="bm-free"></span>
           <span class="bm-grow"></span>
           <button class="bm-btn" id="bm-setup">⚙ UEFI Setup</button>
           <button class="bm-btn primary" id="bm-boot">Boot ▶</button>
@@ -477,6 +481,13 @@
       cfgEl.innerHTML = e.name ? `<span>⚙ ${esc(cfgLine(e))}</span><button id="bm-cfgbtn">Change</button>` : "";
       const cb = cfgEl.querySelector("#bm-cfgbtn");
       if (cb) cb.onclick = () => { cancelAuto(); hooks.onSetup && hooks.onSetup({ tab: 1 }); };
+      // Footer: free space, and what the selected system still has to fetch (hidden during a countdown).
+      const freeEl = container.querySelector("#bm-free");
+      if (freeEl) {
+        const st0 = status(e), dl = st0 && (!st0.ready || st0.update) ? (st0.update ? st0.update.mb : e.dlMB) : 0;
+        freeEl.textContent = storeNow && storeNow.free && !timer
+          ? fmtBytes(storeNow.free) + " free" + (dl ? " · " + (st0.ready ? "update" : "first start") + " downloads " + dl + " MB" : "") : "";
+      }
       if (!busy) {
         const st = status(e);
         bootBtn.disabled = false;

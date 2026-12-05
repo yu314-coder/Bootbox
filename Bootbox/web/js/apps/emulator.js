@@ -190,18 +190,21 @@
   // and load.js reads the guest disk on demand (vendor/qemu/lazypack.js) instead of loading the whole
   // pack — up to 1.9 GB — into page memory, which failed on the iPad ("TypeError: Load failed").
   // Resolves true when NAME.data exists (already or now); false when the .gz isn't downloaded yet.
-  async function expandPack(gzName, rawName, g, status) {
+  async function expandPack(gzName, rawName, g, status, ui) {
     let r;
     try { r = await Bridge.call("binary", "gunzip", { src: gzName, dst: rawName }); }
     catch (e) { return false; }                      // "source not found": download it first
     if (r && r.cached) return true;
     const label = g.android ? "Android image" : "Linux image";
+    const rawSize = +((/-(\d{6,})\.data$/.exec(rawName) || [])[1] || 0);   // the size tag in the name
+    try { if (ui) ui.prepare({ name: rawName, rawSize }); } catch (e) {}
     await new Promise((resolve, reject) => {
       const handler = (p) => {
         if (!p || p.name !== rawName) return;
         if (p.done) { if (Bridge.offEvent) Bridge.offEvent("gunzipProgress", handler); p.ok ? resolve() : reject(new Error(p.error || "expand failed")); return; }
         const pct = p.total > 0 ? Math.round(p.received / p.total * 100) + "%" : ((p.received / 1048576) | 0) + " MB";
         try { status.textContent = "Preparing the " + label + " (one-time, stays on this device)… " + pct; } catch (e) {}
+        try { if (ui) ui.prepareProgress(p.received, p.total || 0); } catch (e) {}
       };
       Bridge.onEvent("gunzipProgress", handler);
     });
@@ -324,17 +327,186 @@
   };
   if (onBridge()) setTimeout(() => { refreshPackIndex(); }, 1500);   // early, so the boot menu can say "update"
 
+
+  /* ---------------------------------------------------------------------------------------- *
+   *  Download screen: the first start of a system fetches its image (0.3 - 1 GB)              *
+   * ---------------------------------------------------------------------------------------- *
+   * A card over the guest screen instead of one line of small print at the bottom: what is being
+   * fetched, how far it is, how fast, how long is left, the three steps (download, unpack, start),
+   * a Cancel button, and on failure the reason with Try again. Shown only once a transfer really
+   * starts, so a system that is already on the device never flashes it.
+   */
+  function makeDownloadCard(host, g, hooks) {
+    hooks = hooks || {};
+    const escH = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+    const sysName = g.android ? "Android" : (g.name || "Linux").replace(/\s*\(64-bit.*$/, "");
+    // decimal units, like the boot menu's "310 MB" and the storage figures iOS shows
+    const size = (b) => b >= 1e9 ? (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB" : Math.max(0, Math.round(b / 1e6)) + " MB";
+    const dur = (sec) => sec < 60 ? "under a minute" : sec < 5400 ? "about " + Math.round(sec / 60) + " min" : "about " + (sec / 3600).toFixed(1) + " h";
+    let el = null, cur = null, samples = [], failResolve = null;
+    function ensure() {
+      if (el) return;
+      if (!document.getElementById("bb-dl-style")) {
+        const st = document.createElement("style"); st.id = "bb-dl-style";
+        st.textContent =
+          /* (#screen_container>div: the guest pane styles its direct children as a green monospace text screen) */
+          "#screen_container>div.bb-dl{position:absolute;inset:0;z-index:70;display:flex;align-items:center;justify-content:center;padding:16px;overflow:auto;" +
+            "background:radial-gradient(120% 90% at 50% 0,#0f1d34,#05080f);white-space:normal;cursor:default!important;transform:none;" +
+            "font:500 14px/1.45 -apple-system,BlinkMacSystemFont,'SF Pro Text','Segoe UI',system-ui,sans-serif;color:#cfe3ff}" +
+          ".bb-dl-card{width:min(520px,100%);margin:auto;padding:24px 26px 20px;border:1px solid #1d3a59;border-radius:16px;background:rgba(8,18,32,.9);box-shadow:0 14px 50px #000a}" +
+          ".bb-dl-hd{display:flex;align-items:center;gap:14px;margin-bottom:18px}" +
+          ".bb-dl-hd>div:last-child{min-width:0}.bb-dl-ic{width:52px;height:52px;flex:0 0 52px;border-radius:13px;display:grid;place-items:center;font-size:28px;background:linear-gradient(145deg,#16243c,#0e1829);border:1px solid #253858}" +
+          ".bb-dl-t{font-size:19px;font-weight:700;color:#eaf4ff;line-height:1.25}" +
+          ".bb-dl-st{color:#8b9cb9;font-size:13.5px;margin-top:2px}" +
+          ".bb-dl-row{display:flex;align-items:baseline;gap:10px;margin-bottom:8px}" +
+          ".bb-dl-pct{font-size:30px;font-weight:700;color:#eaf4ff;letter-spacing:-.5px;font-variant-numeric:tabular-nums;line-height:1}" +
+          ".bb-dl-amt{margin-left:auto;color:#9fb3d1;font-size:13.5px;font-variant-numeric:tabular-nums;text-align:right}" +
+          ".bb-dl-bar{height:10px;border-radius:99px;background:rgba(255,255,255,.08);overflow:hidden}" +
+          ".bb-dl-bar i{display:block;height:100%;width:0;border-radius:99px;background:linear-gradient(90deg,#1d74e0,#5ab0ff);transition:width .3s}" +
+          ".bb-dl-bar.wait i{width:35%!important;animation:bbdlslide 1.3s ease-in-out infinite}" +
+          "@keyframes bbdlslide{0%{margin-left:-35%}100%{margin-left:100%}}" +
+          ".bb-dl-eta{min-height:20px;margin:8px 0 14px;color:#8b9cb9;font-size:13px;font-variant-numeric:tabular-nums}" +
+          ".bb-dl-steps{list-style:none;margin:0;padding:12px 0 2px;border-top:1px solid #16304d}" +
+          ".bb-dl-steps li{display:flex;align-items:center;gap:10px;padding:4px 0;color:#5f7193}" +
+          ".bb-dl-steps li.done{color:#8fb3d9}.bb-dl-steps li.on{color:#eaf4ff;font-weight:650}" +
+          ".bb-dl-steps b{width:20px;height:20px;flex:0 0 20px;display:grid;place-items:center;border-radius:50%;font-size:12px;font-weight:600;border:1.5px solid #2a3d5c}" +
+          ".bb-dl-steps li.done b{background:#1d74e0;border-color:#1d74e0;color:#fff}" +
+          ".bb-dl-steps li.on b{border-color:#4aa3ff;border-top-color:transparent;animation:bbdlspin .9s linear infinite}" +
+          "@keyframes bbdlspin{to{transform:rotate(360deg)}}" +
+          ".bb-dl-hint{margin-top:12px;color:#6f84a6;font-size:12.5px}" +
+          ".bb-dl-err{margin:2px 0 4px;padding:12px 14px;border-radius:11px;border:1px solid rgba(255,123,114,.4);background:rgba(255,123,114,.09);color:#ffc9c4;font-size:13.5px}" +
+          ".bb-dl-err b{display:block;color:#ffe3e0;font-size:15px;margin-bottom:3px}" +
+          ".bb-dl-err small{display:block;margin-top:6px;color:#c79d99;font:500 11.5px ui-monospace,Menlo,monospace;word-break:break-word}" +
+          ".bb-dl-btns{display:flex;gap:10px;justify-content:flex-end;margin-top:16px;flex-wrap:wrap}" +
+          ".bb-dl-btn{min-height:42px;padding:0 18px;border-radius:10px;border:1px solid #253858;background:#101a2c;color:#e8eefa;font-size:15px;font-weight:600;font-family:inherit;cursor:pointer}" +
+          ".bb-dl-btn:active{transform:scale(.98)}" +
+          ".bb-dl-btn.pri{background:linear-gradient(#2b86f0,#1b6fdb);border-color:#3d93f5;color:#fff}" +
+          ".bb-dl-btn:disabled{opacity:.5}" +
+          /* iPhone sideways: everything must fit ~250 px - no step list, smaller header */
+          "@media (max-height:500px){.bb-dl{padding:8px}.bb-dl-card{padding:14px 18px 12px;width:min(560px,100%)}.bb-dl-hd{margin-bottom:10px;gap:10px}" +
+            ".bb-dl-ic{width:36px;height:36px;flex-basis:36px;font-size:20px;border-radius:9px}.bb-dl-t{font-size:16px}.bb-dl-steps{display:none}" +
+            ".bb-dl-pct{font-size:24px}.bb-dl-eta{margin:6px 0 4px}.bb-dl-hint{margin-top:4px}.bb-dl-btns{margin-top:8px}.bb-dl-btn{min-height:36px}}" +
+          "@media (max-width:420px){.bb-dl-card{padding:18px 16px 14px}.bb-dl-pct{font-size:26px}.bb-dl-btn{flex:1 1 auto}}";
+        document.head.appendChild(st);
+      }
+      el = document.createElement("div");
+      el.className = "bb-dl";
+      el.innerHTML = '<div class="bb-dl-card" role="status" aria-live="polite"></div>';
+      // Touches on the card must not reach the guest screen's own handlers underneath.
+      ["pointerdown", "mousedown", "touchstart", "click"].forEach((t) => el.addEventListener(t, (e) => e.stopPropagation()));
+      host.appendChild(el);
+    }
+    function steps(on) {   // 0 download, 1 unpack, 2 start
+      const names = [cur && cur.update ? "Download the update" : "Download the image", "Unpack it on this device", "Start " + sysName];
+      return '<ol class="bb-dl-steps">' + names.map((n, i) =>
+        '<li class="' + (i < on ? "done" : i === on ? "on" : "") + '"><b>' + (i < on ? "✓" : i === on ? "" : i + 1) + "</b>" + escH(n) + "</li>").join("") + "</ol>";
+    }
+    function head(sub) {
+      return '<div class="bb-dl-hd"><div class="bb-dl-ic">' + (g.android ? "🤖" : g.gui ? "🖥️" : "🐧") + '</div><div><div class="bb-dl-t">' +
+        escH(cur && cur.update ? "Updating " + sysName : "Getting " + sysName + " ready") + '</div><div class="bb-dl-st">' + escH(sub) + "</div></div></div>";
+    }
+    function paint(step, sub, hint, cancelLabel) {
+      ensure();
+      el.firstChild.innerHTML = head(sub) +
+        '<div class="bb-dl-row"><span class="bb-dl-pct" id="bbdl-pct">0%</span><span class="bb-dl-amt" id="bbdl-amt"></span></div>' +
+        '<div class="bb-dl-bar wait" id="bbdl-bar"><i></i></div><div class="bb-dl-eta" id="bbdl-eta">' + (step ? "Unpacking…" : "Connecting…") + '</div>' +
+        steps(step) + '<div class="bb-dl-hint">' + escH(hint) + "</div>" +
+        '<div class="bb-dl-btns"><button class="bb-dl-btn" id="bbdl-cancel">' + escH(cancelLabel) + "</button></div>";
+      el.querySelector("#bbdl-cancel").onclick = (ev) => {
+        ev.currentTarget.disabled = true;
+        try { hooks.onCancel && hooks.onCancel(cur && cur.step === 0 ? cur.name : null); } catch (e) {}
+      };
+    }
+    function set(received, total, unit) {
+      if (!el) return;
+      const pctEl = el.querySelector("#bbdl-pct"), bar = el.querySelector("#bbdl-bar"), amt = el.querySelector("#bbdl-amt"), eta = el.querySelector("#bbdl-eta");
+      if (!pctEl) return;
+      const known = total > 0, pct = known ? Math.min(100, Math.floor(received / total * 100)) : 0;
+      bar.classList.toggle("wait", !known || received <= 0);
+      if (known) bar.firstChild.style.width = pct + "%";
+      pctEl.textContent = known ? pct + "%" : size(received);
+      // (unpacking reports compressed bytes read: a percentage, not an amount anyone can relate to)
+      amt.textContent = known && unit !== "disk" ? size(received) + " of " + size(total) : "";
+      // speed over the last ~6 s, so the time left settles instead of jumping with every burst
+      const now = Date.now();
+      samples.push([now, received]);
+      while (samples.length > 2 && now - samples[0][0] > 6000) samples.shift();
+      const dt = (now - samples[0][0]) / 1000, rate = dt >= 1 ? (received - samples[0][1]) / dt : 0;
+      if (rate > 0) {
+        const left = known ? (total - received) / rate : 0;
+        eta.textContent = (unit === "disk" ? "" : (rate / 1e6 >= 10 ? Math.round(rate / 1e6) : (rate / 1e6).toFixed(1)) + " MB/s · ") +
+          (known ? (left < 5 ? "almost done" : dur(left) + " left") : "");
+      } else if (received > 0 && dt >= 4) eta.textContent = "Waiting for data…";
+    }
+    return {
+      // f: { name, size (bytes), update: version or 0, rawSize }
+      download(f) {
+        cur = { step: 0, name: f.name, update: f.update || 0 }; samples = [];
+        paint(0, (f.update ? "Version " + f.update + " · " : "One-time download · ") + size(f.size || 0),
+          "Keep Bootbox open until it finishes. The image stays on this device, so the next start needs no download.", "Cancel");
+      },
+      downloadProgress(received, total) { if (cur && cur.step === 0) set(received, total, "net"); },
+      prepare(f) {
+        cur = { step: 1, name: f.name, update: (cur && cur.update) || f.update || 0 }; samples = [];
+        paint(1, "Unpacking the image" + (f.rawSize ? " · " + size(f.rawSize) + " on this device" : ""),
+          "Keep Bootbox open. This runs once; later starts read the image straight from storage.", "‹ Boot menu");
+      },
+      prepareProgress(received, total) { if (cur && cur.step === 1) set(received, total, "disk"); },
+      // Not enough room / failed: resolves true for "try again", false when the user leaves.
+      fail(title, text, detail, tryLabel) {
+        ensure();
+        el.firstChild.innerHTML = head("Not finished") +
+          '<div class="bb-dl-err"><b>' + escH(title) + "</b>" + escH(text) + (detail ? "<small>" + escH(detail) + "</small>" : "") + "</div>" +
+          '<div class="bb-dl-btns"><button class="bb-dl-btn" id="bbdl-back">‹ Boot menu</button><button class="bb-dl-btn pri" id="bbdl-retry">' + escH(tryLabel || "Try again") + "</button></div>";
+        return new Promise((resolve) => {
+          failResolve = resolve;
+          el.querySelector("#bbdl-retry").onclick = () => { failResolve = null; resolve(true); };
+          el.querySelector("#bbdl-back").onclick = () => { failResolve = null; resolve(false); try { hooks.onCancel && hooks.onCancel(null); } catch (e) {} };
+        });
+      },
+      shown() { return !!el; },
+      close() { if (el) { try { el.remove(); } catch (e) {} el = null; } cur = null; if (failResolve) { const r = failResolve; failResolve = null; r(false); } },
+    };
+  }
+  // Why a download failed, in words a person can act on. Returns [title, text].
+  function downloadFailText(msg) {
+    const m = String(msg || "");
+    if ((typeof navigator !== "undefined" && navigator.onLine === false) || /offline|internet connection|network connection|not connected|could not be found|hostname/i.test(m))
+      return ["No internet connection", "The image is downloaded once from GitHub. Connect to Wi-Fi or mobile data, then try again."];
+    if (/timed out|connection was lost|lost/i.test(m)) return ["The connection dropped", "The download stopped part-way. Check the connection and try again."];
+    if (/HTTP 4\d\d|HTTP 5\d\d/.test(m)) return ["The server refused the download", "GitHub did not hand out the image (it may be limiting downloads for a while). Try again in a few minutes."];
+    if (/size mismatch/i.test(m)) return ["The download arrived incomplete", "The file did not match its expected size and was thrown away. Try again."];
+    if (/space|No space|ENOSPC|disk|volume/i.test(m)) return ["Not enough free space", "There was no room to store the image. Free up space on this device (UEFI Setup › Storage lists what Bootbox keeps), then try again."];
+    return ["The download did not finish", "Something stopped it. Try again."];
+  }
+
   // Make one pack file present and expanded. strict: an updated pack must end up expanded (it is served raw).
-  async function fetchPackFile(f, g, status, setState, strict, verb) {
+  async function fetchPackFile(f, g, status, setState, strict, verb, ui, update) {
     const raw = /\.data\.gz$/.test(f.name) ? rawName(f.name) : null;   // guest packs only
     if (raw) {
-      try { if (await expandPack(f.name, raw, g, status)) return; }   // expanded already (or just now)
+      try { if (await expandPack(f.name, raw, g, status, ui)) return; }   // expanded already (or just now)
       catch (e) { if (strict) throw e; console.warn("pack expand failed; using the compressed pack:", e); return; }
+    }
+    // Room for it? The compressed file and the unpacked image are both on the device for a moment.
+    // (Skipped when the file is already here; the user may go ahead anyway - iOS's figure is cautious.)
+    const rawSize = f.rawSize || +((/-(\d{6,})\.data\.gz$/.exec(f.name) || [])[1] || 0);
+    if (ui && f.size && !(await importNames()).includes(f.name)) {
+      let free = 0;
+      try { const r = await Bridge.call("system", "storage", {}); free = +((r && r.free) || (r && r.result && r.result.free) || 0); } catch (e) {}
+      const need = f.size + rawSize + 150e6;
+      if (free > 0 && free < need) {
+        const gb = (b) => (b / 1e9).toFixed(1) + " GB";
+        const go = await ui.fail("Not enough free space", "This needs about " + gb(need) + " while it is set up (" + gb(rawSize || f.size) +
+          " afterwards); " + gb(free) + " is free. Free up space on this device — UEFI Setup › Storage lists what Bootbox keeps.", "", "Download anyway");
+        if (!go) throw new Error("cancelled");
+      }
     }
     try { if (setState) setState(verb ? "Updating…" : "Downloading…"); } catch (e) {}
     const label = g.android ? "Android image" : "Linux image";
+    try { if (ui) ui.download({ name: f.name, size: f.size || (f.mb || 0) * 1e6, update: update || 0, rawSize }); } catch (e) {}
     let last = -1;
     await nativeDownload(f.url, f.name, f.size || 0, (p) => {
+      try { if (ui) ui.downloadProgress(p.received, p.total > 0 ? p.total : (f.size || 0)); } catch (e) {}
       const mb = (p.received / 1048576) | 0;
       const pct = p.total > 0 ? (Math.round(p.received / p.total * 100) + "% ") : "";
       if (mb === last) return;
@@ -343,7 +515,7 @@
     });
     if (raw) {
       let ok = false;
-      try { ok = await expandPack(f.name, raw, g, status); }
+      try { ok = await expandPack(f.name, raw, g, status, ui); }
       catch (e) { if (strict) throw e; console.warn("pack expand failed; using the compressed pack:", e); return; }
       if (strict && !ok) throw new Error("the downloaded image could not be prepared");
     }
@@ -357,7 +529,7 @@
     if (g) g._pack = null;
     if (!cfg) return;
     if (!window.Bridge || typeof Bridge.call !== "function") return;
-    const noUpdate = !!(opt && opt.noUpdate);
+    const noUpdate = !!(opt && opt.noUpdate), ui = (opt && opt.ui) || null;
     let choices = [];
     if (g.pack && onBridge()) {
       if (!noUpdate) await Promise.race([refreshPackIndex(), new Promise((r) => setTimeout(r, 6000))]);
@@ -373,9 +545,11 @@
         const mb = e.mb || Math.round(e.size / 1048576);
         const what = (g.android ? "Android" : "Linux") + " image";
         try {
-          await fetchPackFile({ url: e.url, name: e.name, size: e.size, mb }, g, status, setState, true,
-            here(e) ? null : (fallback ? "Updating the " + what + " to version " + e.v : "Downloading the " + what) + " (~" + mb + " MB)… ");
+          await fetchPackFile({ url: e.url, name: e.name, size: e.size, mb, rawSize: e.rawSize }, g, status, setState, true,
+            here(e) ? null : (fallback ? "Updating the " + what + " to version " + e.v : "Downloading the " + what) + " (~" + mb + " MB)… ",
+            ui, fallback ? e.v : 0);
         } catch (err) {
+          if ((err && err.message) === "cancelled") throw err;
           console.warn("guest update to v" + e.v + " failed:", err);
           try { status.textContent = "Couldn't get version " + e.v + " (" + ((err && err.message) || err) + ") — starting the installed one."; } catch (e2) {}
           continue;
@@ -386,7 +560,7 @@
       }
     }
     if (!g._pack) {
-      for (const f of cfg.files) await fetchPackFile(f, g, status, setState, false, null);   // (aarch64 = engine + rootfs)
+      for (const f of cfg.files) await fetchPackFile(f, g, status, setState, false, null, ui, 0);   // (aarch64 = engine + rootfs)
       if (g.pack) { try { localStorage.removeItem(LS_PACK_GOOD + g.pack.key); } catch (e) {} }
     }
     // The other versions of this guest are dead weight now (0.4-2.3 GB each).
@@ -1587,12 +1761,30 @@
             // "Desktop" guest → full-screen graphical desktop (no console); plain 64-bit → [ terminal | GUI-only ].
             const panel64 = window.QEMU_PANEL.make(body.querySelector("#screen_container"), { mode: g.gui ? "desktop" : "console" });
             // Download the rootfs on first boot (hosted on GitHub; cached after). No-op if bundled/cached.
-            try { await ensureRootfs(g, status, setState, { noUpdate: !!(args && args.noUpdate) }); }
-            catch (e) {
-              setState("Download needed");
-              status.textContent = "Couldn't download the " + (g.android ? "Android" : "64-bit Linux") + " image (needs internet on first boot): " + ((e && e.message) || e);
-              return;
+            // A download screen covers the guest pane while it runs (and says why if it fails).
+            let left = false;
+            const dlCard = makeDownloadCard(body.querySelector("#screen_container"), g, {
+              onCancel: (name) => {
+                left = true;
+                if (name) { try { Bridge.call("binary", "cancelDownload", { name }); } catch (e) {} }
+                const x = body.querySelector("#exit");
+                if (x && x.onclick) x.onclick(); else { dlCard.close(); setState("Idle"); status.textContent = "Download cancelled."; }
+              },
+            });
+            for (;;) {
+              try { await ensureRootfs(g, status, setState, { noUpdate: !!(args && args.noUpdate), ui: dlCard }); break; }
+              catch (e) {
+                const why = (e && e.message) || String(e);
+                if (left || why === "cancelled" || !body.isConnected) { dlCard.close(); return; }
+                setState("Download needed");
+                status.textContent = "Couldn't download the " + (g.android ? "Android" : "64-bit Linux") + " image (needs internet on first boot): " + why;
+                const t = downloadFailText(why);
+                if (!(await dlCard.fail(t[0], t[1], why))) return;
+                setState("Booting…");
+              }
             }
+            dlCard.close();
+            if (left || !body.isConnected) return;
             // Fit the guest into what this device lets one web page use: the app measures it once per iOS
             // version (MemoryProbe; 0/unknown on a Mac or in a browser) and iOS kills the page outright
             // past it. Besides guest RAM the page needs ~1 GB (engine, WebKit's compiled code, buffers).
@@ -1755,8 +1947,8 @@
                   if (g.android) { try { installAndroidShell(panel64); } catch (e) { console.log("[shell] " + e); } }
                   if (g.android) { try { androidDeveloperOptions(); } catch (e) { console.log("[dev] " + e); } }
                   status.textContent = g.android
-                    ? "Running — Android 12 for ARM64 (arm64-v8a) in QEMU, drawn on the GPU. This is a warm-boot image: it resumes to the home screen in a few seconds (no cold boot). Touch the screen directly and use ⌨ Type for text."
-                    : "Running — x86_64 Linux desktop. The panel appears ~1–2 min after the first boot. Tap Apps (bottom-left) or right-click/long-press the desktop for apps; the Benchmarks icon runs CPU-Z, 7-Zip, sysbench, GPU and web benchmarks; ⌨ Type or the Magic Keyboard types into the focused window.";
+                    ? "Running — Android 12 (ARM64). Touch the screen directly; ⌨ Keyboard types text."
+                    : "Running — Linux desktop. Tap Apps (bottom-left) or long-press the desktop for programs; ⌨ Keyboard types into the focused window.";
                 } else {        // [ terminal | GUI ]: blank GUI until you launch an X program from the terminal
                   // LAZY DISPLAY (power/heat): do NOT connect noVNC on boot — a connected viewer renders
                   // the (blank) Xvnc framebuffer continuously = wasted CPU/GPU even with nothing on screen.
@@ -1769,7 +1961,7 @@
                       guiHost.addEventListener("pointerdown", connectOnce, true);
                     }
                   } catch (e) {}
-                  status.textContent = "Running — x86_64 Linux. Type in the left terminal; the GUI stays OFF (saves power) until you launch a graphical program and TAP the right pane to show it.";
+                  status.textContent = "Running — x86_64 Linux. Type in the terminal; start a graphical program, then tap the right pane to see it.";
                 }
               },
               onError: (e) => { setState("64-bit error"); status.textContent = e.message; try { console.error("[q64] engine error:", (e && (e.stack || e.message)) || e); } catch (e2) {} },
