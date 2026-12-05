@@ -467,7 +467,7 @@ int probe_access_full_mmu(CPUArchState *env, vaddr addr, int size,
 /* Hide the qatomic_read to make code a little easier on the eyes */
 static inline uint32_t tb_cflags(const TranslationBlock *tb)
 {
-    return qatomic_read(&tb->cflags);
+    return qatomic_read_plain(&tb->cflags);   /* Bootbox: see qemu/atomic.h */
 }
 
 static inline tb_page_addr_t tb_page_addr0(const TranslationBlock *tb)
