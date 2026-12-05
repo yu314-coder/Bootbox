@@ -561,19 +561,19 @@ void *qht_do_lookup(const struct qht_bucket *head, qht_lookup_func_t func,
 
     do {
         for (i = 0; i < QHT_BUCKET_ENTRIES; i++) {
-            if (qatomic_read(&b->hashes[i]) == hash) {
+            if (qatomic_read_plain(&b->hashes[i]) == hash) {
                 /* The pointer is dereferenced before seqlock_read_retry,
                  * so (unlike qht_insert__locked) we need to use
                  * qatomic_rcu_read here.
                  */
-                void *p = qatomic_rcu_read(&b->pointers[i]);
+                void *p = qatomic_read_plain(&b->pointers[i]);
 
                 if (likely(p) && likely(func(p, userp))) {
                     return p;
                 }
             }
         }
-        b = qatomic_rcu_read(&b->next);
+        b = qatomic_read_plain(&b->next);
     } while (b);
 
     return NULL;

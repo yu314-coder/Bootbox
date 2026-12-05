@@ -514,7 +514,7 @@ static uint32_t bb_tb_slot(const TranslationBlock *tb, int n)
     if (!tb || tb->jmp_reset_offset[n] == TB_JMP_OFFSET_INVALID) {
         return 0;
     }
-    return (uint32_t)qatomic_read(&tb->jmp_target_addr[n]);
+    return (uint32_t)qatomic_read_plain(&tb->jmp_target_addr[n]);
 }
 
 /*

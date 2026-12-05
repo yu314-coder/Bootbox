@@ -139,6 +139,25 @@
 #define qatomic_set__nocheck(ptr, i) \
     __atomic_store_n(ptr, i, __ATOMIC_RELAXED)
 
+/*
+ * Bootbox: qatomic_read_plain() - a relaxed read for the hot paths of the WebAssembly build.
+ * In WebAssembly a relaxed __atomic_load_n is still an atomic.load instruction, and WebKit compiles
+ * that to a read-modify-write (ARM64 "ldaddal" adding zero) that takes the cache line for writing.
+ * Every vCPU thread reading the same read-mostly word (one_insn_per_tb and tb->cflags in
+ * helper_lookup_tb_ptr, the TB hash table) then steals the line from the others: 8 sysbench
+ * threads spent 34% of their time right behind two such loads (JIT dump + sample, Dec 5 2026) and
+ * 4 threads ran 2x one thread, where Chrome, which emits a plain load, ran 3.3x.
+ * NOT a drop-in for qatomic_read(): WebKit's optimizer may hoist a plain load out of a loop that
+ * has no store, call or atomic operation in it, so a wait loop such as qemu_spin_lock()'s
+ * "while (qatomic_read(&lock)) cpu_relax();" never sees the release (making every relaxed read
+ * plain hung an 8-vCPU boot). Use it only where the value is read once per call.
+ */
+#ifdef EMSCRIPTEN
+#define qatomic_read_plain(ptr) (*(volatile typeof(*(ptr)) *)(ptr))
+#else
+#define qatomic_read_plain(ptr) qatomic_read(ptr)
+#endif
+
 #define qatomic_set(ptr, i)  do {                      \
     /*qemu_build_assert(sizeof(*ptr) <= ATOMIC_REG_SIZE);*/ \
     qatomic_set__nocheck(ptr, i);                      \

@@ -90,8 +90,9 @@ int64_t cpu_get_ticks(void)
          */
         static int64_t ticks_max;
         static __thread int64_t skew;
-        int64_t prev = __atomic_load_n(&ticks_max, __ATOMIC_RELAXED);
-        ticks = __atomic_load_n(&timers_state.cpu_ticks_offset, __ATOMIC_RELAXED) +
+        /* plain loads: an atomic.load is a read-modify-write under WebKit (see qemu/atomic.h) */
+        int64_t prev = qatomic_read_plain(&ticks_max);
+        ticks = qatomic_read_plain(&timers_state.cpu_ticks_offset) +
                 cpu_get_host_ticks() + skew;
         if (ticks < prev) {
             skew += prev - ticks;
