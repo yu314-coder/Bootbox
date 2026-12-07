@@ -48,10 +48,3 @@ engine/bbgpu/guest/gltest.c
 docs/MINIOS-SHELL.md
 PERFORMANCE.md
 ubuntu-build/jwmrc
-
-#
-.cliagent/
-.cliagent2/
-X.md
-Y.md
-*.jsonl
