@@ -33,3 +33,15 @@ Bootbox/web/vendor/qemu-dbg/
 .DS_Store
 Bootbox/web/xterm-scroll-test.html
 Bootbox/web/live-*.html
+
+# Internal test rigs, evaluation notes and personal Xcode state: kept on this Mac, not published
+.work/
+xcuserdata/
+TESTING.md
+docs/APP_STORE_REVIEW.md
+ubuntu-build/Dockerfile.deskpreview
+ubuntu-build/Dockerfile.archtest
+engine/bbgpu/test/*
+!engine/bbgpu/test/capnet.go
+engine/bbgpu/guest/bbgpu-test.c
+engine/bbgpu/guest/gltest.c
