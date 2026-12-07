@@ -78,7 +78,7 @@ enum VMStorage {
         "qemu-desktop8-rootfs-693375940.data",
         "qemu-desktop9-rootfs-1300120755.data.gz",  // desktop v9 (its X server never started) → 9b (build 96)
         "qemu-desktop9-rootfs-1300120755.data",
-        "qemu-desktop9b-rootfs-1301136108.data.gz", // desktop 9b → v10 (bash terminal, WebKit browser, no CLI agent)
+        "qemu-desktop9b-rootfs-1301136108.data.gz", // desktop 9b → v10 (bash terminal, WebKit browser)
         "qemu-desktop9b-rootfs-1301136108.data",
         "qemu-desktop10-rootfs-1262146190.data.gz", // desktop v10 → v11 (CPU-Z driver dialog answered)
         "qemu-desktop10-rootfs-1262146190.data",

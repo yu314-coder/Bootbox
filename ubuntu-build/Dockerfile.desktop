@@ -1,6 +1,6 @@
 # Bootbox DESKTOP guest (x86_64) — a lightweight graphical desktop. v10: bbweb (a small WebKitGTK
 # browser with full JavaScript, built below) + Dillo as the no-JS lite browser, PCManFM, a bash terminal
-# with the common tools, CPU-Z/glmark2 benchmarks (v9). CLI agent is no longer bundled (v10).
+# with the common tools, CPU-Z/glmark2 benchmarks (v9).
 # v13: a faster browser - one shared web process (no ~10 s process start per tab / cross-site link),
 # mimalloc instead of WebKit's madvise-happy allocator, and an ad/tracker blocker (filter pre-compiled here).
 # v14: inside the Bootbox app, Web opens pages in the app's native browser (the iPad's own WebKit) via a
@@ -110,7 +110,7 @@ RUN set -eux; \
 
 # 3b) browsers + file manager + wallpaper tools. bbweb = WebKitGTK 4.1 (built in the tools stage;
 #     glib-networking gives it TLS) · dillo = FLTK lite browser (CSS, no JS) · pcmanfm = light GTK
-#     file manager · ripgrep + git for the terminal. (v10: Node.js + CLI agent removed.)
+#     file manager · ripgrep + git for the terminal. (v10: Node.js removed.)
 #     v13: mimalloc2-insecure = the browser's malloc (bbweb-launch.c engine_env: Malloc=1 + LD_PRELOAD).
 RUN set -eux; \
     apk add --no-cache webkit2gtk-4.1 glib-networking dillo pcmanfm xwallpaper ripgrep git \

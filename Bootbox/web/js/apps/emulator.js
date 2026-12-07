@@ -123,7 +123,7 @@
       // 9b (build 96): v9 passed Xvnc an option it doesn't know (-DeferUpdate) - the display server
       // exited at once and the desktop never came up. New file name so cached broken copies are replaced.
       // v10 (build 98): bash terminal (completion, history search, htop/ncdu/nano/vim/tmux/jq/fastfetch...),
-      // bbweb = a WebKitGTK browser with full JavaScript (Dillo stays as the lite one), CLI agent and
+      // bbweb = a WebKitGTK browser with full JavaScript (Dillo stays as the lite one),
       // Node.js removed, Apps-menu helper without xdotool, lazy bash completion (new terminal 1.4 -> 0.15 s).
       // v11 (build 100): CPU-Z (window) answers CPU-Z's "error code 0x45A (1114) during initialization"
       // dialog itself - its kernel driver can't load under Wine; CPU-Z runs fine without it.
