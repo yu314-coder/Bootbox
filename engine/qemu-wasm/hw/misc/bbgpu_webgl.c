@@ -12,6 +12,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include "bbgpu_render.h"
+#include "bbgpu_proto.h"
 
 EM_JS(int, bbgpu_webgl_create, (void *host, void *touch, void *disp), {
     try {
@@ -64,6 +65,26 @@ void bbgpu_present_frame(uint32_t win, uint32_t sx, uint32_t sy, uint32_t w, uin
 }
 
 void bbgpu_present_remove(uint32_t win) { bbgpu_js_remove(win); }
+
+/* Every 8 ms of fences: finish and one synchronous query. WebKit sends WebGL calls to its GPU process without
+ * waiting; a loop that never presents outran it and the context was lost (every later draw did nothing while
+ * the guest kept counting frames). A lost context is reported so the guest sees an error, not fake frames. */
+int bbgpu_gl_catch_up(void)
+{
+    static double last; static int lost;
+    if (lost) return BBGPU_ERR_GL;
+    double t = emscripten_get_now();
+    if (t - last < 8.0) return 0;
+    last = t;
+    glFinish();
+    (void)glGetError();
+    if (emscripten_is_webgl_context_lost(emscripten_webgl_get_current_context())) {
+        lost = 1;
+        emscripten_log(EM_LOG_CONSOLE, "[bbgpu] the WebGL2 context was lost");
+        return BBGPU_ERR_GL;
+    }
+    return 0;
+}
 
 int bbgpu_gl_context_init(void)
 {

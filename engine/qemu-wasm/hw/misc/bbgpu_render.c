@@ -61,6 +61,7 @@ enum { ST_VIEWPORT, ST_SCISSOR, ST_BLEND, ST_DS, ST_RASTER };
 static uint32_t U(const uint32_t *p, int i) { return p[i]; }
 static float F(const uint32_t *p, int i) { float f; memcpy(&f, &p[i], 4); return f; }
 
+int bbgpu_gl_catch_up(void);   /* backend: bound the host GL backlog; BBGPU_ERR_GL when the context is gone */
 static void logf_(BBRenderer *r, const char *fmt, const char *a, const char *b)
 {
     size_t n = strlen(r->log);
@@ -609,7 +610,10 @@ static int exec_state(BBRenderer *r, uint32_t op, const uint32_t *p, uint32_t nd
         if (!range_ok(r, s, n) || !range_ok(r, d, n)) return BBGPU_ERR_RANGE;
         memmove(r->heap + d, r->heap + s, n); return 0;
     }
-    case BBGPU_OP_FENCE: *fence_done = U(p, 0); return 0;
+    case BBGPU_OP_FENCE: *fence_done = U(p, 0);
+        /* a client that never presents (off-screen loops) can issue frames faster than the host's GL takes
+         * them; the backlog then grows until the browser drops the context. Let the host catch up. */
+        return bbgpu_gl_catch_up();
     case BBGPU_OP_RES_CREATE: return res_create(r, p);
     case BBGPU_OP_RES_DESTROY: case BBGPU_OP_OBJ_DESTROY: {
         Obj *o = obj_get(r, U(p, 0), 0); if (!o || !o->kind) return BBGPU_ERR_OBJECT;
