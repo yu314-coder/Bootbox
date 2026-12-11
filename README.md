@@ -209,6 +209,27 @@ guest app (OpenGL 2.1 / GLES 2)
 
 Design and protocol: [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
 
+### Translation overhead
+
+Guest speed as a share of what the same device does natively. Native baselines are typical
+published figures (CPU-Z 700–900 per core; 7-Zip about 6,000 MIPS per core), not measured here.
+
+| What | Guest result | Share of native |
+|---|---|---|
+| CPU, floating-point heavy (CPU-Z single thread), M4 Mac | 15–18 | **about 2%** |
+| CPU, integer (7-Zip, 1 core), M4 Mac | 422 MIPS | **about 7%** |
+| CPU-Z single thread, iPad | 7.5 | **about 1%** |
+| CPU-Z single thread, iPhone | 6.13 | **about 0.8%** |
+| WebAssembly engine against native QEMU on the same Mac | 15–18 against 15–22 | **85–90%** |
+| Android (ARM64 guest) against native QEMU | – | **about 22%** |
+| GPU: shading and filling pixels | drawn by the device's GPU | **close to 100%** |
+| GPU: preparing a frame (guest driver on the emulated CPU) | 0.1–0.7 ms per frame | the CPU shares above |
+
+So 93–99% of CPU speed is lost to translating x86 instructions, and only 10–15% of what is left is
+lost to running inside WebKit. On the GPU side the drawing itself is native; scenes with few draw
+calls run near native speed, and scenes with thousands of small draw calls are held back by the
+emulated CPU. No native glmark2 run on the same hardware exists yet, so there is no single GPU figure.
+
 ### How the CPU side got here
 
 For scale: a modern native CPU core scores roughly 700–900 in CPU-Z single-thread, so the emulated PC
