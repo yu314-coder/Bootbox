@@ -15,6 +15,8 @@
 #endif
 #include "bbgpu_proto.h"
 
+#define BBGPU_VS_UNIT 12   /* texture units: fragment samplers 0-11, vertex samplers 12-15 */
+
 struct bbgpu_dev {
    /* one device per process, used from several threads (RenderThread, the buffer allocator importing a
       window buffer, hwui upload threads): ring, heap and ids are written under this lock (recursive) */

@@ -87,6 +87,12 @@ Every command: `u32 op, u32 dwords` then payload (little endian, 4-byte aligned)
 | BLIT / COPY | src, dst, boxes, filter |
 | FENCE | id (renderer writes `completed = id` in the registers after executing everything before it) |
 
+Texture units: the host has 16. Fragment samplers use units 0-11 and vertex samplers units 12-15; the
+generated GLSL names a sampler after its unit, so the split needs no extra command.
+
+A client that never presents can issue frames faster than the host's GL takes them. At fences and draws,
+at most every 8 ms, the renderer finishes the host's queue; a lost WebGL context is reported as an error.
+
 Versioned by a `PROTO_VERSION` register; caps (formats, limits) are read from a caps block in the BAR.
 
 ## Phases

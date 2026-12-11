@@ -76,7 +76,7 @@ struct bbgpu_context {
    unsigned num_vb;
    float consts[2][256][4];
    unsigned const_bytes[2];
-   struct pipe_sampler_view *views[16];
+   struct pipe_sampler_view *views[16];   /* fragment units, then the vertex stage's from BBGPU_VS_UNIT */
    struct bbgpu_sampler *samplers[16];
    unsigned num_views;
    unsigned dirty;

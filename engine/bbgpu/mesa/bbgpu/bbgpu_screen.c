@@ -169,7 +169,8 @@ static int bbgpu_get_shader_param(struct pipe_screen *screen, enum pipe_shader_t
       return 0;
    case PIPE_SHADER_CAP_MAX_TEXTURE_SAMPLERS:
    case PIPE_SHADER_CAP_MAX_SAMPLER_VIEWS:
-      return shader == PIPE_SHADER_FRAGMENT ? 16 : 0;
+      /* 16 host units: fragment 0-11, vertex 12-15 (BBGPU_VS_UNIT) */
+      return shader == PIPE_SHADER_FRAGMENT ? BBGPU_VS_UNIT : shader == PIPE_SHADER_VERTEX ? 16 - BBGPU_VS_UNIT : 0;
    case PIPE_SHADER_CAP_SUPPORTED_IRS:
       return (1 << PIPE_SHADER_IR_TGSI) | (1 << PIPE_SHADER_IR_NIR);
    default:

@@ -203,6 +203,10 @@ guest app (OpenGL 2.1 / GLES 2)
   buffer cost about 250 page faults in the guest kernel (70% of the frame). Freed buffers are now
   kept for the next one of the same size: glmark2 `build:use-vbo=false` went from 139 to about
   1800 frames per second. Installed images get v24 as an update on the boot menu.
+- **Textures in vertex shaders** (Desktop image v26). Of the 16 texture units, 12 go to the fragment
+  shader and 4 to the vertex shader, so programs that shape geometry from a texture run (glmark2's
+  terrain scene). Drawing into a texture with face culling on used to cull every face; that is
+  fixed in the engine.
 - **Fallback:** without WebGL2 the guest uses Mesa's software renderer (llvmpipe), where every
   pixel is drawn by the emulated CPU.
 
@@ -222,25 +226,27 @@ busy during both runs. CPU-Z cannot run natively on a Mac, so its baseline is th
 | CPU, floating point: CPU-Z single thread | 15–18 | 700–900 (estimate) | **about 2%** |
 | WebAssembly engine against native QEMU | 15–18 | 15–22 | **85–90%** |
 | Android (ARM64 guest) against native QEMU | – | – | **about 22%** |
-| GPU: glmark2 score, frames issued without waiting | 3,774–4,974 | 40,592–45,490 | **about 10%** |
-| GPU: typical scene (median of 31 scenes), same mode | – | – | **about 16%** |
-| GPU: scenes limited by shading (phong, high-poly bump, refract) | – | – | **70–100%** |
-| GPU: scenes that send new data every frame (buffer, ideas, desktop) | – | – | **1–22%** |
+| GPU: glmark2 score, frames issued without waiting | 2,884–3,457 | 36,602–43,690 | **about 8%** |
+| GPU: typical scene (median of 32 scenes), same mode | – | – | **about 14%** |
+| GPU: scenes limited by shading (blinn-phong, phong, high-poly bump) | – | – | **62–71%** |
+| GPU: terrain (vertex texture fetch) / refract | 61–64 / 252–294 FPS | 195–273 / 660–783 FPS | **27% / 39%** |
+| GPU: scenes that send new data every frame (buffer, ideas, desktop) | – | – | **1–12%** |
 
 So 91–98% of CPU speed is lost to translating x86 instructions, and only 10–15% of what is left is
 lost to running inside WebKit.
 
 The GPU rows are glmark2 2023.01 at 320x240, the whole default suite, run inside Bootbox (WebKit,
-Desktop image v25) and natively on the same Mac (the same glmark2 source built for macOS OpenGL),
-two rounds each on a busy Mac (11 December 2026). The drawing itself is native: where the GPU's
-shading sets the pace Bootbox comes close to the Mac. The overhead is a fixed cost of about 0.1 ms per
+Desktop image v26) and natively on the same Mac (the same glmark2 source built for macOS OpenGL),
+two rounds each on a busy Mac (12 December 2026). The drawing itself is native: where the GPU's
+shading sets the pace Bootbox reaches about two thirds of the Mac. The host's drawing is made to keep up
+with the guest every 8 ms, so frames the host has not yet drawn are not counted. The overhead is a fixed cost of about 0.1 ms per
 frame, plus the emulated CPU's time for every draw call and every buffer the guest uploads, so
 trivial frames top out near 10,000 a second where the Mac issues 30,000 to 200,000.
 
 The comparison only works without a wait at the end of each frame (`--frame-end none`). With the
 wait, macOS's own OpenGL takes 1.2–1.8 ms per frame and scores 245–773, below Bootbox's 894–2,543
-in the same modes; that measures macOS's wait, not the bridge. Not covered: the terrain scene does
-not run in the guest (it needs vertex texture fetch) and the shadow scene does not run on macOS.
+in the same modes; that measures macOS's wait, not the bridge. Not covered: the shadow scene, which
+does not run on macOS.
 
 ### How the CPU side got here
 

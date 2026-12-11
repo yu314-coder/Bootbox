@@ -125,13 +125,21 @@ static void *create_sampler(struct pipe_context *c, const struct pipe_sampler_st
    b->lod_bias = s->lod_bias;
    return b;
 }
+/* the stage's slice of the 16 units */
+static bool stage_units(enum pipe_shader_type sh, unsigned *base, unsigned *lim)
+{
+   if (sh == PIPE_SHADER_FRAGMENT) { *base = 0; *lim = BBGPU_VS_UNIT; return true; }
+   if (sh == PIPE_SHADER_VERTEX) { *base = BBGPU_VS_UNIT; *lim = 16 - BBGPU_VS_UNIT; return true; }
+   return false;
+}
 static void bind_samplers(struct pipe_context *c, enum pipe_shader_type sh, unsigned start, unsigned n, void **s)
 {
    struct bbgpu_context *ctx = bbgpu_context(c);
-   if (sh != PIPE_SHADER_FRAGMENT)
+   unsigned base, lim;
+   if (!stage_units(sh, &base, &lim))
       return;
-   for (unsigned i = 0; i < n && start + i < 16; i++)
-      ctx->samplers[start + i] = s ? s[i] : NULL;
+   for (unsigned i = 0; i < n && start + i < lim; i++)
+      ctx->samplers[base + start + i] = s ? s[i] : NULL;
    ctx->dirty |= BBGPU_DIRTY_TEXTURES;
 }
 
@@ -154,18 +162,23 @@ static void set_views(struct pipe_context *c, enum pipe_shader_type sh, unsigned
                       bool take_ownership, struct pipe_sampler_view **views)
 {
    struct bbgpu_context *ctx = bbgpu_context(c);
-   if (sh != PIPE_SHADER_FRAGMENT) {
+   unsigned base, lim;
+   if (!stage_units(sh, &base, &lim)) {
       if (take_ownership && views)
          for (unsigned i = 0; i < n; i++) pipe_sampler_view_reference(&views[i], NULL);
       return;
    }
-   for (unsigned i = 0; i < n + unbind && start + i < 16; i++) {
+   for (unsigned i = 0; i < n + unbind; i++) {
       struct pipe_sampler_view *v = i < n && views ? views[i] : NULL;
+      if (start + i >= lim) {
+         if (take_ownership && v) pipe_sampler_view_reference(&v, NULL);
+         continue;
+      }
       if (take_ownership) {
-         pipe_sampler_view_reference(&ctx->views[start + i], NULL);
-         ctx->views[start + i] = v;
+         pipe_sampler_view_reference(&ctx->views[base + start + i], NULL);
+         ctx->views[base + start + i] = v;
       } else {
-         pipe_sampler_view_reference(&ctx->views[start + i], v);
+         pipe_sampler_view_reference(&ctx->views[base + start + i], v);
       }
    }
    ctx->num_views = 0;

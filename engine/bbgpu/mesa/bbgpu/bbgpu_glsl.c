@@ -135,7 +135,7 @@ static void tex_expr(struct tr *t, const struct tgsi_full_instruction *in, const
 {
    unsigned op = in->Instruction.Opcode;
    unsigned samp_src = op == TGSI_OPCODE_TXD ? 3 : op == TGSI_OPCODE_TXQ ? 1 : 1;
-   unsigned unit = in->Src[samp_src].Register.Index;
+   unsigned unit = in->Src[samp_src].Register.Index + (t->vs ? BBGPU_VS_UNIT : 0);
    unsigned target = in->Texture.Texture;
    if (unit < 16) t->sampler_target[unit] = target;
    char coord[300];
@@ -337,8 +337,9 @@ char *bbgpu_glsl(const struct bbgpu_shader *sh, const struct bbgpu_shader *other
    if (t.vs)
       sb_printf(&out, "uniform float bb_flip;\n");
    bool any_swz = false;
+   unsigned sbase = t.vs ? BBGPU_VS_UNIT : 0;
    for (unsigned i = 0; i < 16; i++)
-      if (sh->info.file_mask[TGSI_FILE_SAMPLER] & (1u << i) || t.sampler_target[i]) {
+      if ((i >= sbase && sh->info.file_mask[TGSI_FILE_SAMPLER] & (1u << (i - sbase))) || t.sampler_target[i]) {
          unsigned tg = t.sampler_target[i];
          bool shadow = tg == TGSI_TEXTURE_SHADOW2D || tg == TGSI_TEXTURE_SHADOWRECT || tg == TGSI_TEXTURE_SHADOW1D;
          sb_printf(&out, "uniform %s bb_s%u;\n", shadow ? "highp sampler2DShadow" : "sampler2D", i);

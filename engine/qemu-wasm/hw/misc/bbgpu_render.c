@@ -386,7 +386,9 @@ static int draw(BBRenderer *r, const uint32_t *p)
         }
         r->sw_dirty = 0;
     }
-    glFrontFace((r->front_ccw ^ r->flip) ? GL_CCW : GL_CW);
+    /* Mesa has already turned front_ccw around for a target it does not flip (a texture), so the flip is
+     * not applied again here: doing so culled every face-culled draw into a texture */
+    glFrontFace(r->front_ccw ? GL_CW : GL_CCW);
     apply_vertex_state(r, indexed ? bias : 0);
     if (!inst) inst = 1;
     if (indexed) {
@@ -611,8 +613,6 @@ static int exec_state(BBRenderer *r, uint32_t op, const uint32_t *p, uint32_t nd
         memmove(r->heap + d, r->heap + s, n); return 0;
     }
     case BBGPU_OP_FENCE: *fence_done = U(p, 0);
-        /* a client that never presents (off-screen loops) can issue frames faster than the host's GL takes
-         * them; the backlog then grows until the browser drops the context. Let the host catch up. */
         return bbgpu_gl_catch_up();
     case BBGPU_OP_RES_CREATE: return res_create(r, p);
     case BBGPU_OP_RES_DESTROY: case BBGPU_OP_OBJ_DESTROY: {
@@ -689,7 +689,13 @@ static int exec_state(BBRenderer *r, uint32_t op, const uint32_t *p, uint32_t nd
         glClearColor(F(p, 1), F(p, 2), F(p, 3), F(p, 4)); glClearDepthf(F(p, 5)); glClearStencil(U(p, 6));
         glClear(b); return 0;
     }
-    case BBGPU_OP_DRAW: return draw(r, p);
+    case BBGPU_OP_DRAW: {
+        /* a client that never presents (off-screen loops) can issue frames faster than the host's GL takes
+         * them; the backlog then grows until the browser drops the context. Let the host catch up: at draws,
+         * because such a client may send a fence only every few thousand frames. */
+        int e = draw(r, p);
+        return e ? e : bbgpu_gl_catch_up();
+    }
     case BBGPU_OP_COPY_RES: return copy_res(r, p);
     case BBGPU_OP_PRESENT: return ndw < 8 ? BBGPU_ERR_RANGE : present(r, p);
     case BBGPU_OP_RES_EXPORT: return ndw < 2 ? BBGPU_ERR_RANGE : res_export(r, p);
