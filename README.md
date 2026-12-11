@@ -167,7 +167,6 @@ runs. The Mac was busy with other work during its runs, so those are on the low 
 | sysbench CPU, single / multi thread | **121 / 456** events/s (3.8× scaling) | – |
 | GPU: glmark2 on the Bootbox GPU bridge | **204** | **225–235** |
 | GPU: glmark2, Desktop image v23 / v24 (4 December 2026) | – | **8155 / 8502** with the Mac idle (1927 with the Mac busy; iPad simulator's Safari, busy: 1355) |
-| GPU: glmark2 on an iPhone, Desktop image v25, app 1.2 build 5 (5 December 2026) | **2920** (iPhone with 2 fast cores, guest on 2 cores) | – |
 | Android 12 (ARM64) CoreMark | – | **2250–2680** |
 
 The scores hold over ten passes in a row; before build 41 they fell to a tenth after about 12 minutes.
@@ -211,24 +210,25 @@ Design and protocol: [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
 
 ### Translation overhead
 
-Guest speed as a share of what the same device does natively. Native baselines are typical
-published figures (CPU-Z 700–900 per core; 7-Zip about 6,000 MIPS per core), not measured here.
+Guest speed as a share of native speed, all on the same Apple M4 Mac (guest in WebKit, 8 cores).
+7-Zip was run natively on that Mac with the guest's own command (`7zz b 1 -md16`); the Mac was
+busy during both runs. CPU-Z cannot run natively on a Mac, so its baseline is the typical
+700–900 a modern core scores, an estimate.
 
-| What | Guest result | Share of native |
-|---|---|---|
-| CPU, floating-point heavy (CPU-Z single thread), M4 Mac | 15–18 | **about 2%** |
-| CPU, integer (7-Zip, 1 core), M4 Mac | 422 MIPS | **about 7%** |
-| CPU-Z single thread, iPad | 7.5 | **about 1%** |
-| CPU-Z single thread, iPhone | 6.13 | **about 0.8%** |
-| WebAssembly engine against native QEMU on the same Mac | 15–18 against 15–22 | **85–90%** |
-| Android (ARM64 guest) against native QEMU | – | **about 22%** |
-| GPU: shading and filling pixels | drawn by the device's GPU | **close to 100%** |
-| GPU: preparing a frame (guest driver on the emulated CPU) | 0.1–0.7 ms per frame | the CPU shares above |
+| What | Guest | Native on the Mac | Share of native |
+|---|---|---|---|
+| CPU, integer: 7-Zip, 1 thread | 422 MIPS | 5,265–6,655 MIPS | **6–8%** |
+| CPU, integer: 7-Zip, 8 threads | 1,992 MIPS | 22,841 MIPS | **about 9%** |
+| CPU, floating point: CPU-Z single thread | 15–18 | 700–900 (estimate) | **about 2%** |
+| WebAssembly engine against native QEMU | 15–18 | 15–22 | **85–90%** |
+| Android (ARM64 guest) against native QEMU | – | – | **about 22%** |
+| GPU: shading and filling pixels | drawn by the Mac's GPU | – | **close to 100%** (by design, not measured) |
+| GPU: preparing a frame (guest driver on the emulated CPU) | 0.1–0.7 ms per frame | – | the CPU shares above |
 
-So 93–99% of CPU speed is lost to translating x86 instructions, and only 10–15% of what is left is
+So 91–98% of CPU speed is lost to translating x86 instructions, and only 10–15% of what is left is
 lost to running inside WebKit. On the GPU side the drawing itself is native; scenes with few draw
 calls run near native speed, and scenes with thousands of small draw calls are held back by the
-emulated CPU. No native glmark2 run on the same hardware exists yet, so there is no single GPU figure.
+emulated CPU. glmark2 has no native macOS build, so there is no measured GPU ratio.
 
 ### How the CPU side got here
 
