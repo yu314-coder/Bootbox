@@ -1849,10 +1849,11 @@
             // tries it once.
             // hammock (1.1 engine): a short forward jump no longer ends a block. Correct (native QEMU and
             // wasm difftest, fpcheck, web benchmark identical; the blank first browser page happens with
-            // it off too). Chrome likes it (desktop sysbench +38%, 7-Zip +10%) but WebKit - the iPad's
-            // engine - gains nothing (desktop CPU-Z 11.8 / 33.2 against 12.6 / 35.6; the "12.1 -> 3.4"
-            // first measured was the Mac test rig throttling a hidden window). So it stays OFF (opt-in
-            // tune only); every step down the ladder pins it off.
+            // it off too). Off until version 1.3: WebKit gained nothing from it with the 1.1 engine. With
+            // regions and lddeopt it does - Mac WebKit, Linux (Desktop), 4 cores, off and on alternating:
+            // sysbench 519 -> 682 events/s (4 threads 1708 -> 2201), CPU-Z 19.25 / 49.8 -> 19.84 / 51.9 as
+            // the average of ten passes each (no pass slower than the rest), 7-Zip and glmark2 unchanged.
+            // x86 guests only. On at full speed; every step down the ladder pins it off.
             // 1.1 engine, on by default: bulk REP MOVS/STOS (one helper call per page instead of a block exit
             // per element: Terminal glmark2 30 -> 53) and SSE integer/convert ops as wasm SIMD. The SIMD
             // inlining goes off with the float inlining (level 3), bulk string ops one level lower.
@@ -1868,7 +1869,7 @@
               // and other indirect jumps last went (indreg 4). Mac WebKit, same moment: CPU-Z 12.8 / 34 -> 15.6 / 36
               // by the third pass (six passes hold), Android CoreMark 2550 -> 3200-3300.
               // UEFI Setup > Advanced > Engine Tuning = "Build 36" keeps the earlier tuning, to compare on a device.
-              { name: "full speed", tune: Object.assign({ region: 8, indreg: 4, lddeopt: 1 }, fastTci ? { fasttci: 1 } : {}) },
+              { name: "full speed", tune: Object.assign({ region: 8, indreg: 4, lddeopt: 1, hammock: 1 }, fastTci ? { fasttci: 1 } : {}) },
               { name: "classic interpreter, modules stored with every block", tune: { lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
               { name: "no TB chaining", tune: { chain: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
               { name: "no TB chaining, no SIMD float/integer inlining", tune: { chain: 0, fpinline: 0, simdinline: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
