@@ -130,5 +130,7 @@ enum VMStorage {
         "qemu-android64-arm12-2239371889.data",
         "qemu-android64-arm13-2301600864.data.gz",  // Android v13 (black home screen) → v14
         "qemu-android64-arm13-2301600864.data",
+        "qemu-android64-arm14-2305144440.data.gz",  // Android v14 → v15 (typing fixed, web browser)
+        "qemu-android64-arm14-2305144440.data",
     ]
 }

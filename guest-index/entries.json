@@ -71,12 +71,12 @@
  },
  {
   "guest": "android",
-  "v": 14,
+  "v": 15,
   "api": 1,
-  "url": "https://github.com/yu314-coder/Bootbox/releases/download/android64-v14/qemu-android64-v14.data.gz",
-  "name": "qemu-android64-arm14-2305144440.data.gz",
-  "size": 1042537937,
+  "url": "https://github.com/yu314-coder/Bootbox/releases/download/android64-v15/qemu-android64-v15.data.gz",
+  "name": "qemu-android64-arm15-2441148485.data.gz",
+  "size": 1111814368,
   "loadjs": "Bootbox/web/vendor/qemu-android/load.js",
-  "notes": "ARM64 Android 12; home screen fixed (v13 resumed black)"
+  "notes": "ARM64 Android 12; typing fixed, web browser with tabs, clock set in the guest"
  }
 ]

@@ -208,11 +208,17 @@ static int open_keyboard_device(void) {
 }
 
 static int keysym_to_linux(rfbKeySym key) {
-    if (key >= XK_a && key <= XK_z) return KEY_A + (int)(key - XK_a);
-    if (key >= XK_A && key <= XK_Z) return KEY_A + (int)(key - XK_A);
+    /* Linux key codes follow the keyboard rows, not the alphabet */
+    static const unsigned char letter[26] = {
+        KEY_A, KEY_B, KEY_C, KEY_D, KEY_E, KEY_F, KEY_G, KEY_H, KEY_I, KEY_J, KEY_K, KEY_L, KEY_M,
+        KEY_N, KEY_O, KEY_P, KEY_Q, KEY_R, KEY_S, KEY_T, KEY_U, KEY_V, KEY_W, KEY_X, KEY_Y, KEY_Z };
+    if (key >= XK_a && key <= XK_z) return letter[key - XK_a];
+    if (key >= XK_A && key <= XK_Z) return letter[key - XK_A];
     if (key >= XK_1 && key <= XK_9) return KEY_1 + (int)(key - XK_1);
     if (key == XK_0) return KEY_0;
-    if (key >= XK_F1 && key <= XK_F12) return KEY_F1 + (int)(key - XK_F1);
+    if (key >= XK_F1 && key <= XK_F10) return KEY_F1 + (int)(key - XK_F1);
+    if (key == XK_F11) return KEY_F11;
+    if (key == XK_F12) return KEY_F12;
 
     switch (key) {
         case XK_BackSpace: return KEY_BACKSPACE;

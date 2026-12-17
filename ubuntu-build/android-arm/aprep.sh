@@ -41,7 +41,7 @@ $A shell "settings put secure immersive_mode_confirmations confirmed; settings p
 #  and every quick-settings tile stayed blank. Disabled, the bind fails at once. Battery: the VM has none,
 #  healthd says 0% -> Lawnchair's At a Glance showed "Battery low".)
 for p in app.lawnchair com.android.systemui com.android.settings com.android.contacts com.android.deskclock \
-         com.android.gallery3d com.android.documentsui com.android.calendar org.chromium.webview_shell; do
+         com.android.gallery3d com.android.documentsui com.android.calendar com.bootbox.web; do
   $A shell "cmd package compile -m speed -f $p" | tail -1
 done
 # compiled code takes effect in new processes: restart the apps, then open each once (warm caches)
@@ -50,15 +50,25 @@ done
 adb -s 127.0.0.1:6555 push /tmp/wall.jpg /data/local/tmp/wall.jpg >/dev/null
 $A shell "settings put secure sysui_qs_tiles internet,bt,flashlight,dnd,alarm,airplane,controls,wallet,rotation,battery,cast,screenrecord,mictoggle,cameratoggle; \
   for f in wallpaper wallpaper_orig; do cp /data/local/tmp/wall.jpg /data/system/users/0/\$f; chown system:system /data/system/users/0/\$f; chmod 600 /data/system/users/0/\$f; done; \
-  am force-stop app.lawnchair; pkill -f com.android.systemui" ; sleep 30
+  pkill -f com.android.systemui" ; sleep 25
+# the launcher restarts only once the system bars are back: started while SystemUI was down it measured the
+# screen without them and kept that layout (v15 first takes: the home icons sat 22 px high, labels cut off)
+$A shell "am force-stop app.lawnchair; input keyevent KEYCODE_HOME"; sleep 20
 for c in com.android.settings/.Settings com.android.deskclock/.DeskClock com.android.contacts/.activities.PeopleActivity \
          com.android.documentsui/.LauncherActivity com.android.calendar/.AllInOneActivity; do
   $A shell "am start -W -n $c" | grep -E "TotalTime"; sleep 3; $A shell "input keyevent KEYCODE_HOME"; sleep 3
 done
-# Lawnchair At a Glance: date only (the VM has no battery; Now Playing needs notification dots)
+# the browser (web/, v15): started once so the WebView code and its GPU programs are warm in the snapshot, then closed
+$A shell "am start -W -n com.bootbox.web/.Web" | grep -E "TotalTime"; sleep 25
+$A shell "input keyevent KEYCODE_BACK"; sleep 4; $A shell "input keyevent KEYCODE_HOME"; sleep 3
+# Lawnchair At a Glance: date only (the VM has no battery; Now Playing needs notification dots).
+# The taps flip two switches, so they must run once per user-data disk: GLANCE_DONE=1 skips them when the
+# disk comes from an earlier image (v15 started from v14's and flipped them back on the first take).
+if [ -z "$GLANCE_DONE" ]; then
 $A shell "cmd notification allow_listener app.lawnchair/com.android.launcher3.notification.NotificationListener; am start -n app.lawnchair/.ui.preferences.PreferenceActivity >/dev/null"
 sleep 10; $A shell "input tap 160 222"; sleep 6; $A shell "input tap 352 328"; sleep 3
 $A shell "input tap 754 461"; sleep 3; $A shell "input tap 754 506"; sleep 3
+fi
 $A shell "service call SurfaceFlinger 1008 i32 1 >/dev/null; input keyevent KEYCODE_HOME"
 sleep 20
 # finish the background compilation now (otherwise dex2oat runs "post-boot" right after every resume)

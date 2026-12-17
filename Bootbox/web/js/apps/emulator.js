@@ -85,7 +85,7 @@
       // vCPUs, forced full collections, regions as a second tier). Five CoreMark runs with a Settings launch
       // between each: pool 174 MB -> 112-125 MB, CoreMark 2530-2640 -> 3090-3310.
       tune: { max: 45000, lazywasm: 1, tsc: 1, share: 1, gcmem: 300, regtier: 20000 }, fastTci: true,
-      pack: { key: "android", v: 14, api: [1, 1] } },
+      pack: { key: "android", v: 15, api: [1, 1] } },
     // (The ARM64 guest — vendor/qemu-aarch64/, its own engine — is no longer offered: the systems are
     // Linux Desktop, Linux Terminal, Android, and the Windows images through the ISO/disk path.)
   ];
@@ -176,8 +176,13 @@
       // v14 (Nov 16): v13 resumed with an EMPTY BLACK HOME SCREEN - the launcher's window was hidden when the snapshot
       // was taken (a race at the end of the preparation; nobody looked at the capture's screenshot). Same system,
       // captured with the home screen checked.
-      { url: "https://github.com/yu314-coder/Bootbox/releases/download/android64-v14/qemu-android64-v14.data.gz",
-        name: "qemu-android64-arm14-2305144440.data.gz", mb: 994, size: 1042537937 },
+      // v15 (Dec 2026): typing works - the guest's display / input bridge mapped letters onto key codes as if the
+      // codes were alphabetical (e typed g, x typed /, m pressed Shift); a real web browser on the home screen
+      // (Web: Android's WebView behind a toolbar, address / search bar and tabs, ubuntu-build/android-arm/web)
+      // instead of the WebView test shell; the clock and the default route are set by a service in the guest
+      // from the time the app writes into the pack share, so HTTPS works right after a resume.
+      { url: "https://github.com/yu314-coder/Bootbox/releases/download/android64-v15/qemu-android64-v15.data.gz",
+        name: "qemu-android64-arm15-2441148485.data.gz", mb: 1060, size: 1111814368 },
     ] },
   };
   // The boot menu (biosmenu.js) shows whether each system is downloaded and how big it is.

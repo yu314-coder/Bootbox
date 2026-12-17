@@ -145,7 +145,7 @@ described in [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
 |---|---|---|---|---|
 | **Linux (Desktop)** | x86-64 | **1–8 (default 2)** | Openbox + tint2 desktop · **WebKit web browser** (links can also open in the device's own browser) · PCManFM · terminal · Python 3.12 · **Benchmarks hub** (CPU-Z, 7-Zip, sysbench, glmark2, web) | ~410 MB, once |
 | **Linux (Terminal)** | x86-64 | **1–8 (default 2)** | Alpine · Python 3.12 + pip · real internet · file browser · `mc` · **wine-staging 11.5, esync on by default, warm prefix** | ~310 MB, once |
-| **Android 12 AOSP** | **ARM64** | 4 | Full Android framework + ART (arm64-v8a, so apps with ARM-only code run) · drawn on the device's GPU · direct multi-touch · Lawnchair home · **▤ Shell** (root terminal) · internet · resumes from a home-screen snapshot in seconds · writable `/data` | ~1 GB, once |
+| **Android 12 AOSP** | **ARM64** | 4 | Full Android framework + ART (arm64-v8a, so apps with ARM-only code run) · drawn on the device's GPU · direct multi-touch · Lawnchair home · **web browser** (tabs, address / search bar) · **▤ Shell** (root terminal) · internet · resumes from a home-screen snapshot in seconds · writable `/data` | ~1 GB, once |
 | **Your own images** | i686 (v86) | 1 | Import `.iso`/`.img` (for example your own Windows install media) via the Files app; paired save-states resume in ~1 s | — |
 
 The **app itself is ~68 MB.** Guest images are **not bundled** — each system downloads
@@ -361,7 +361,14 @@ disk gives `/data` the security xattrs Android requires.
   software renderer on the emulated CPU.
 - **Direct touch.** Finger events go straight to a virtio multi-touch screen in the guest, with
   on-screen Back / Home / Recents buttons and a dot that shows where a touch landed.
-- **Internet and the right time** are set up when Android resumes; developer options are enabled.
+- **Internet and the right time** are set up when Android resumes (image v15: by a small service
+  in the guest that reads the time the app wrote into the pack share); developer options are enabled.
+- **Web browser** (image v15, `ubuntu-build/android-arm/web/`): Android's own WebView behind a plain
+  toolbar: back, forward, reload, home, an address / search bar and tabs, the same shape as the Linux
+  desktop's browser. Pages are fetched and drawn inside the guest.
+- **Typing.** ⌨ Keyboard (or a hardware keyboard) types into the focused Android field. Up to image
+  v14 the guest's key table followed the alphabet instead of the keyboard rows, so most letters came
+  out wrong (`e` typed `g`); fixed in v15.
 - **Resumes instead of booting.** A cold boot under WebAssembly takes many minutes, so the image
   carries a **snapshot taken at the home screen** (captured on four cores) and resumes from it in
   seconds. Compressed memory (zram) keeps more apps alive in the fixed RAM.

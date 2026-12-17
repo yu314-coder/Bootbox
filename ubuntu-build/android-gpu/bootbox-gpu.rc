@@ -30,3 +30,12 @@ on property:init.svc.surfaceflinger=running && property:ro.hardware.egl=mesa
 
 on property:sys.boot_completed=1 && property:ro.hardware.egl=mesa
     start bootbox-sfgpu
+
+# clock + default route from the host on every start (also after a resume from the saved state)
+service bootbox-clock /vendor/bin/bootbox-clock.sh
+    disabled
+    user root
+    group root
+
+on property:sys.boot_completed=1
+    start bootbox-clock
