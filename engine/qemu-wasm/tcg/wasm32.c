@@ -1313,6 +1313,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             tb_ptr = ptr;
             continue;
         case INDEX_op_setcond_i32:
+        case INDEX_op_tci_brc32_0 ... INDEX_op_tci_brc32_9:
             tci_args_rrrc(insn, &r0, &r1, &r2, &condition);
             regs[r0] = tci_compare32(regs[r1], regs[r2], condition);
             break;
@@ -1330,6 +1331,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             break;
 #elif TCG_TARGET_REG_BITS == 64
         case INDEX_op_setcond_i64:
+        case INDEX_op_tci_brc64_0 ... INDEX_op_tci_brc64_9:
             tci_args_rrrc(insn, &r0, &r1, &r2, &condition);
             regs[r0] = tci_compare64(regs[r1], regs[r2], condition);
             break;
@@ -1344,6 +1346,11 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             regs[r0] = regs[r1];
             break;
         case INDEX_op_tci_movi:
+        case INDEX_op_tci_ibrc32_0 ... INDEX_op_tci_ibrc32_9:
+        case INDEX_op_tci_ibrc64_0 ... INDEX_op_tci_ibrc64_9:
+        case INDEX_op_tci_movi_add:
+        case INDEX_op_tci_movi_st32:
+        case INDEX_op_tci_movi_st64:
             tci_args_ri(insn, &r0, &t1);
             regs[r0] = t1;
             break;
@@ -1629,6 +1636,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             regs[r0] = *(int32_t *)ptr;
             break;
         case INDEX_op_ld_i64:
+        case INDEX_op_tci_ld64_movi_add:
             tci_args_rrs(insn, &r0, &r1, &ofs);
             ptr = (void *)(regs[r1] + ofs);
             regs[r0] = *(uint64_t *)ptr;
@@ -2226,6 +2234,60 @@ __attribute__((noinline)) uintptr_t tci_hot_loop(CPUArchState *env, uint32_t *st
                 tb_ptr = ptr;
             }
             break;
+        /*
+         * Fused forms (tcifuse, see tcg_tci_out_movi in tcg/wasm32/tcg-target.c.inc): the dispatch branch
+         * is most of this loop's cost, so the commonest sequences run from one dispatch. The opcode sits
+         * on the first word only; the words after it are the ordinary instructions, read here in line.
+         */
+#define BB_MOVI_OF(w_) (R[extract32(w_, 8, 4)] = (tcg_target_long)sextract32(w_, 12, 20))
+#define BB_BRC(W_, I_, T_, OP_) \
+        case INDEX_op_tci_brc##W_##_##I_: { \
+            uint32_t w1 = *tb_ptr++; \
+            if ((T_)R[extract32(insn, 12, 4)] OP_ (T_)R[extract32(insn, 16, 4)]) { \
+                tb_ptr = (uint32_t *)((uint8_t *)tb_ptr + sextract32(w1, 12, 20)); \
+            } \
+            break; \
+        } \
+        case INDEX_op_tci_ibrc##W_##_##I_: { \
+            uint32_t w0, w1; \
+            BB_MOVI_OF(insn); \
+            w0 = tb_ptr[0]; \
+            w1 = tb_ptr[1]; \
+            tb_ptr += 2; \
+            if ((T_)R[extract32(w0, 12, 4)] OP_ (T_)R[extract32(w0, 16, 4)]) { \
+                tb_ptr = (uint32_t *)((uint8_t *)tb_ptr + sextract32(w1, 12, 20)); \
+            } \
+            break; \
+        }
+#define BB_BRC_ALL(W_, S_, U_) \
+        BB_BRC(W_, 0, U_, ==) BB_BRC(W_, 1, U_, !=) BB_BRC(W_, 2, S_, <) BB_BRC(W_, 3, S_, >=) \
+        BB_BRC(W_, 4, S_, <=) BB_BRC(W_, 5, S_, >) BB_BRC(W_, 6, U_, <) BB_BRC(W_, 7, U_, >=) \
+        BB_BRC(W_, 8, U_, <=) BB_BRC(W_, 9, U_, >)
+        BB_BRC_ALL(32, int32_t, uint32_t)
+        BB_BRC_ALL(64, int64_t, uint64_t)
+        case INDEX_op_tci_ld64_movi_add:
+            tci_args_rrs(insn, &r0, &r1, &ofs);
+            R[r0] = *(uint64_t *)(R[r1] + ofs);
+            insn = *tb_ptr++;
+            /* fall through */
+        case INDEX_op_tci_movi_add:
+            BB_MOVI_OF(insn);
+            insn = *tb_ptr++;
+            tci_args_rrr(insn, &r0, &r1, &r2);
+            R[r0] = R[r1] + R[r2];
+            break;
+        case INDEX_op_tci_movi_st32:
+            BB_MOVI_OF(insn);
+            insn = *tb_ptr++;
+            tci_args_rrs(insn, &r0, &r1, &ofs);
+            *(uint32_t *)(R[r1] + ofs) = R[r0];
+            break;
+        case INDEX_op_tci_movi_st64:
+            BB_MOVI_OF(insn);
+            insn = *tb_ptr++;
+            tci_args_rrs(insn, &r0, &r1, &ofs);
+            *(uint64_t *)(R[r1] + ofs) = R[r0];
+            break;
         case INDEX_op_br:
             tci_args_br(insn, tb_ptr, &ptr);
             tb_ptr = ptr;
@@ -2500,6 +2562,8 @@ static __attribute__((noinline)) void bb_cold_note(const uint32_t *p)
     }
 }
 
+int bb_tci_fuse = 15;  /* /bootbox-tune tcifuse=N: fused interpreter forms, bits: 1 no access barriers, 2 compare+branch,
+                        * 4 movi+add, 8 movi+store; 0 = none (tcg/wasm32/tcg-target.c.inc) */
 int bb_ld_deopt;    /* /bootbox-tune lddeopt=1: see tcg_wasm_out_ld_deopt (tcg/wasm32/tcg-target.c.inc) */
 uint32_t bb_st_deopt;
 
@@ -2660,6 +2724,8 @@ void bootbox_tune_init(void)
                 bb_region_tier = v;
             } else if (!strcmp(key, "lddeopt")) {
                 bb_ld_deopt = v != 0;
+            } else if (!strcmp(key, "tcifuse")) {
+                bb_tci_fuse = v;
             } else if (!strcmp(key, "gcmem") && v >= 0 && v <= 1000000) {
                 bb_gc_mem_every = v;
             } else if (!strcmp(key, "stats")) {

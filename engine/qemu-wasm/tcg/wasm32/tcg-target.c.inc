@@ -4167,6 +4167,39 @@ static void tcg_tci_out_op_rrrrrr(TCGContext *s, TCGOpcode op,
     tcg_tci_out32(s, insn);
 }
 
+/*
+ * Bootbox: fused interpreter forms (/bootbox-tune tcifuse, tcg/wasm32.c). The fast interpreter spends most
+ * of its time in the dispatch branch, so the commonest sequences get an opcode of their own on their
+ * first word: movi+add, movi+store, load+movi+add, compare+branch. Later words are unchanged.
+ */
+extern int bb_tci_fuse;
+QEMU_BUILD_BUG_ON(INDEX_op_tci_ld64_movi_add > 255);
+static __thread uint32_t *bb_tci_last_movi, *bb_tci_last_ld64;
+static inline void bb_tci_refuse(uint32_t *p, TCGOpcode op)
+{
+    *p = deposit32(*p, 0, 8, op);
+}
+static inline bool bb_tci_prev_is(uint32_t *p, uint32_t *last, TCGOpcode op)
+{
+    return p == last && extract32(*p, 0, 8) == op;
+}
+static inline int bb_tci_cond_idx(TCGCond c)
+{
+    switch (c) {
+    case TCG_COND_EQ: return 0;
+    case TCG_COND_NE: return 1;
+    case TCG_COND_LT: return 2;
+    case TCG_COND_GE: return 3;
+    case TCG_COND_LE: return 4;
+    case TCG_COND_GT: return 5;
+    case TCG_COND_LTU: return 6;
+    case TCG_COND_GEU: return 7;
+    case TCG_COND_LEU: return 8;
+    case TCG_COND_GTU: return 9;
+    default: return -1;
+    }
+}
+
 static void tcg_tci_out_movi(TCGContext *s, TCGType type,
                          TCGReg ret, tcg_target_long arg)
 {
@@ -4183,6 +4216,7 @@ static void tcg_tci_out_movi(TCGContext *s, TCGType type,
     }
 
     if (arg == sextract32(arg, 0, 20)) {
+        bb_tci_last_movi = (uint32_t *)cur_tci_ptr(s);
         tcg_tci_out_op_ri(s, INDEX_op_tci_movi, ret, arg);
     } else {
         uint32_t insn = 0;
@@ -4205,6 +4239,18 @@ static void tcg_tci_out_ldst(TCGContext *s, TCGOpcode op, TCGReg val,
                        TCG_REG_TMP, TCG_REG_TMP, base);
         base = TCG_REG_TMP;
         offset = 0;
+    }
+    if (bb_tci_fuse & 12) {
+        uint32_t *p = (uint32_t *)cur_tci_ptr(s);
+        if (op == INDEX_op_ld_i64) {
+            bb_tci_last_ld64 = p;
+        } else if ((bb_tci_fuse & 8) && bb_tci_prev_is(p - 1, bb_tci_last_movi, INDEX_op_tci_movi)) {
+            if (op == INDEX_op_st_i64) {
+                bb_tci_refuse(p - 1, INDEX_op_tci_movi_st64);
+            } else if (op == INDEX_op_st_i32 || op == INDEX_op_st32_i64) {
+                bb_tci_refuse(p - 1, INDEX_op_tci_movi_st32);
+            }
+        }
     }
     tcg_tci_out_op_rrs(s, op, val, base, offset);
 }
@@ -4486,6 +4532,15 @@ static void tcg_out_st32(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val,
 }
 static void tcg_out_i64_calc_add(TCGContext *s, TCGOpcode opc, TCGReg ret, TCGReg arg1, TCGReg arg2)
 {
+    if (bb_tci_fuse & 4) {
+        uint32_t *p = (uint32_t *)cur_tci_ptr(s);
+        if (bb_tci_prev_is(p - 1, bb_tci_last_movi, INDEX_op_tci_movi)) {
+            bb_tci_refuse(p - 1, INDEX_op_tci_movi_add);
+            if (bb_tci_prev_is(p - 2, bb_tci_last_ld64, INDEX_op_ld_i64)) {
+                bb_tci_refuse(p - 2, INDEX_op_tci_ld64_movi_add);
+            }
+        }
+    }
     tcg_tci_out_op_rrr(s, opc, ret, arg1, arg2);
     tcg_wasm_out_i64_calc_add(s, ret, arg1, arg2);
 }
@@ -4632,7 +4687,16 @@ static void tcg_out_ctz64(TCGContext *s, TCGOpcode opc, TCGReg ret, TCGReg arg1,
 static void tcg_out_brcond_i32(TCGContext *s, TCGOpcode opc, TCGCond cond, TCGReg arg1,
                            TCGReg arg2, TCGLabel *l)
 {
-    tcg_tci_out_op_rrrc(s, (opc == INDEX_op_brcond_i32 ? INDEX_op_setcond_i32 : INDEX_op_setcond_i64), TCG_REG_TMP, arg1, arg2, cond);
+    TCGOpcode sop = (opc == INDEX_op_brcond_i32 ? INDEX_op_setcond_i32 : INDEX_op_setcond_i64);
+    int ci = (bb_tci_fuse & 2) ? bb_tci_cond_idx(cond) : -1;
+    uint32_t *p = (uint32_t *)cur_tci_ptr(s);
+    if (ci >= 0) {
+        sop = (opc == INDEX_op_brcond_i32 ? INDEX_op_tci_brc32_0 : INDEX_op_tci_brc64_0) + ci;
+        if (bb_tci_prev_is(p - 1, bb_tci_last_movi, INDEX_op_tci_movi)) {
+            bb_tci_refuse(p - 1, (opc == INDEX_op_brcond_i32 ? INDEX_op_tci_ibrc32_0 : INDEX_op_tci_ibrc64_0) + ci);
+        }
+    }
+    tcg_tci_out_op_rrrc(s, sop, TCG_REG_TMP, arg1, arg2, cond);
     tcg_tci_out_op_rl(s, opc, TCG_REG_TMP, l);
     tcg_wasm_out_brcond_i32(s, cond, arg1, arg2, l);
 
@@ -4640,7 +4704,16 @@ static void tcg_out_brcond_i32(TCGContext *s, TCGOpcode opc, TCGCond cond, TCGRe
 static void tcg_out_brcond_i64(TCGContext *s, TCGOpcode opc, TCGCond cond, TCGReg arg1,
                            TCGReg arg2, TCGLabel *l)
 {
-    tcg_tci_out_op_rrrc(s, (opc == INDEX_op_brcond_i32 ? INDEX_op_setcond_i32 : INDEX_op_setcond_i64), TCG_REG_TMP, arg1, arg2, cond);
+    TCGOpcode sop = (opc == INDEX_op_brcond_i32 ? INDEX_op_setcond_i32 : INDEX_op_setcond_i64);
+    int ci = (bb_tci_fuse & 2) ? bb_tci_cond_idx(cond) : -1;
+    uint32_t *p = (uint32_t *)cur_tci_ptr(s);
+    if (ci >= 0) {
+        sop = (opc == INDEX_op_brcond_i32 ? INDEX_op_tci_brc32_0 : INDEX_op_tci_brc64_0) + ci;
+        if (bb_tci_prev_is(p - 1, bb_tci_last_movi, INDEX_op_tci_movi)) {
+            bb_tci_refuse(p - 1, (opc == INDEX_op_brcond_i32 ? INDEX_op_tci_ibrc32_0 : INDEX_op_tci_ibrc64_0) + ci);
+        }
+    }
+    tcg_tci_out_op_rrrc(s, sop, TCG_REG_TMP, arg1, arg2, cond);
     tcg_tci_out_op_rl(s, opc, TCG_REG_TMP, l);
     tcg_wasm_out_brcond_i64(s, cond, arg1, arg2, l);
 
@@ -5168,7 +5241,11 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
         tcg_out_extrl_i64_i32(s, args[0], args[1]);
         break;
     case INDEX_op_mb:
-        tcg_tci_out_op_v(s, opc);
+        /* The compiled code has never ordered guest accesses (nop below); with tcifuse the interpreter
+         * does the same and only keeps the guest's own barriers (MFENCE, LOCK: store-load). */
+        if (!(bb_tci_fuse & 1) || (args[0] & TCG_MO_ST_LD)) {
+            tcg_tci_out_op_v(s, opc);
+        }
         tcg_wasm_out8(s, 0x01); // nop
         break;
     case INDEX_op_extract_i32:
@@ -5236,6 +5313,8 @@ static bool tcg_target_const_match(int64_t val, TCGType type, int ct, int vece)
 
 static void tcg_out_tb_start(TCGContext *s)
 {
+    bb_tci_last_movi = NULL;
+    bb_tci_last_ld64 = NULL;
     /* nothing to do */
 }
 
