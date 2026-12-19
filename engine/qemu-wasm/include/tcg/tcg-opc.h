@@ -356,6 +356,14 @@ DEF(tci_movi_add, 0, 0, 0, TCG_OPF_NOT_PRESENT)
 DEF(tci_movi_st32, 0, 0, 0, TCG_OPF_NOT_PRESENT)
 DEF(tci_movi_st64, 0, 0, 0, TCG_OPF_NOT_PRESENT)
 DEF(tci_ld64_movi_add, 0, 0, 0, TCG_OPF_NOT_PRESENT)
+DEF(tci_head2, 0, 0, 0, TCG_OPF_NOT_PRESENT)
+DEF(tci_head3, 0, 0, 0, TCG_OPF_NOT_PRESENT)
+DEF(tci_ld64_movi_add_st64, 0, 0, 0, TCG_OPF_NOT_PRESENT)
+DEF(tci_st64_st64, 0, 0, 0, TCG_OPF_NOT_PRESENT)
+DEF(tci_ld64_st64, 0, 0, 0, TCG_OPF_NOT_PRESENT)
+DEF(tci_add_st64, 0, 0, 0, TCG_OPF_NOT_PRESENT)
+DEF(tci_ld64_add, 0, 0, 0, TCG_OPF_NOT_PRESENT)
+DEF(tci_ld64_add_st64, 0, 0, 0, TCG_OPF_NOT_PRESENT)
 #endif
 
 #undef DATA64_ARGS

@@ -4173,8 +4173,9 @@ static void tcg_tci_out_op_rrrrrr(TCGContext *s, TCGOpcode op,
  * first word: movi+add, movi+store, load+movi+add, compare+branch. Later words are unchanged.
  */
 extern int bb_tci_fuse;
-QEMU_BUILD_BUG_ON(INDEX_op_tci_ld64_movi_add > 255);
+QEMU_BUILD_BUG_ON(INDEX_op_tci_ld64_add_st64 > 255);
 static __thread uint32_t *bb_tci_last_movi, *bb_tci_last_ld64;
+static __thread uint32_t *bb_tci_last_ld32, *bb_tci_last_st64, *bb_tci_last_add, *bb_tci_last_head;
 static inline void bb_tci_refuse(uint32_t *p, TCGOpcode op)
 {
     *p = deposit32(*p, 0, 8, op);
@@ -4244,6 +4245,28 @@ static void tcg_tci_out_ldst(TCGContext *s, TCGOpcode op, TCGReg val,
         uint32_t *p = (uint32_t *)cur_tci_ptr(s);
         if (op == INDEX_op_ld_i64) {
             bb_tci_last_ld64 = p;
+        } else if (op == INDEX_op_ld_i32) {
+            bb_tci_last_ld32 = p;
+        } else if ((bb_tci_fuse & 16) && op == INDEX_op_st8_i32 && p - 4 == bb_tci_last_head
+                   && extract32(p[-4], 0, 8) == INDEX_op_tci_head2) {
+            bb_tci_refuse(p - 4, INDEX_op_tci_head3);       /* TB head: load, compare with 0, branch, store */
+        } else if ((bb_tci_fuse & 16) && op == INDEX_op_st_i64 && offset == sextract32(offset, 0, 16)
+                   && !bb_tci_prev_is(p - 1, bb_tci_last_movi, INDEX_op_tci_movi)) {
+            if (bb_tci_prev_is(p - 3, bb_tci_last_ld64, INDEX_op_tci_ld64_movi_add)) {
+                bb_tci_refuse(p - 3, INDEX_op_tci_ld64_movi_add_st64);
+            } else if (bb_tci_prev_is(p - 1, bb_tci_last_add, INDEX_op_add_i64)) {
+                if (bb_tci_prev_is(p - 2, bb_tci_last_ld64, INDEX_op_tci_ld64_add)) {
+                    bb_tci_refuse(p - 2, INDEX_op_tci_ld64_add_st64);
+                } else {
+                    bb_tci_refuse(p - 1, INDEX_op_tci_add_st64);
+                }
+            } else if (bb_tci_prev_is(p - 1, bb_tci_last_ld64, INDEX_op_ld_i64)) {
+                bb_tci_refuse(p - 1, INDEX_op_tci_ld64_st64);
+            } else if (bb_tci_prev_is(p - 1, bb_tci_last_st64, INDEX_op_st_i64)) {
+                bb_tci_refuse(p - 1, INDEX_op_tci_st64_st64);   /* this word is its second half: not a first */
+            } else {
+                bb_tci_last_st64 = p;
+            }
         } else if ((bb_tci_fuse & 8) && bb_tci_prev_is(p - 1, bb_tci_last_movi, INDEX_op_tci_movi)) {
             if (op == INDEX_op_st_i64) {
                 bb_tci_refuse(p - 1, INDEX_op_tci_movi_st64);
@@ -4539,6 +4562,11 @@ static void tcg_out_i64_calc_add(TCGContext *s, TCGOpcode opc, TCGReg ret, TCGRe
             if (bb_tci_prev_is(p - 2, bb_tci_last_ld64, INDEX_op_ld_i64)) {
                 bb_tci_refuse(p - 2, INDEX_op_tci_ld64_movi_add);
             }
+        } else if ((bb_tci_fuse & 16) && opc == INDEX_op_add_i64) {
+            if (bb_tci_prev_is(p - 1, bb_tci_last_ld64, INDEX_op_ld_i64)) {
+                bb_tci_refuse(p - 1, INDEX_op_tci_ld64_add);
+            }
+            bb_tci_last_add = p;
         }
     }
     tcg_tci_out_op_rrr(s, opc, ret, arg1, arg2);
@@ -4694,6 +4722,11 @@ static void tcg_out_brcond_i32(TCGContext *s, TCGOpcode opc, TCGCond cond, TCGRe
         sop = (opc == INDEX_op_brcond_i32 ? INDEX_op_tci_brc32_0 : INDEX_op_tci_brc64_0) + ci;
         if (bb_tci_prev_is(p - 1, bb_tci_last_movi, INDEX_op_tci_movi)) {
             bb_tci_refuse(p - 1, (opc == INDEX_op_brcond_i32 ? INDEX_op_tci_ibrc32_0 : INDEX_op_tci_ibrc64_0) + ci);
+            if ((bb_tci_fuse & 16) && opc == INDEX_op_brcond_i32 && ci == 2
+                && bb_tci_prev_is(p - 2, bb_tci_last_ld32, INDEX_op_ld_i32)) {
+                bb_tci_refuse(p - 2, INDEX_op_tci_head2);
+                bb_tci_last_head = p - 2;
+            }
         }
     }
     tcg_tci_out_op_rrrc(s, sop, TCG_REG_TMP, arg1, arg2, cond);
@@ -5315,6 +5348,7 @@ static void tcg_out_tb_start(TCGContext *s)
 {
     bb_tci_last_movi = NULL;
     bb_tci_last_ld64 = NULL;
+    bb_tci_last_ld32 = bb_tci_last_st64 = bb_tci_last_add = bb_tci_last_head = NULL;
     /* nothing to do */
 }
 

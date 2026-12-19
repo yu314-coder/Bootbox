@@ -1382,6 +1382,8 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             regs[r0] = *(int16_t *)ptr;
             break;
         case INDEX_op_ld_i32:
+        case INDEX_op_tci_head2:
+        case INDEX_op_tci_head3:
         CASE_64(ld32u)
             tci_args_rrs(insn, &r0, &r1, &ofs);
             ptr = (void *)(regs[r1] + ofs);
@@ -1407,6 +1409,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             /* Arithmetic operations (mixed 32/64 bit). */
 
         CASE_32_64(add)
+        case INDEX_op_tci_add_st64:
             tci_args_rrr(insn, &r0, &r1, &r2);
             regs[r0] = regs[r1] + regs[r2];
             break;
@@ -1637,11 +1640,16 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             break;
         case INDEX_op_ld_i64:
         case INDEX_op_tci_ld64_movi_add:
+        case INDEX_op_tci_ld64_movi_add_st64:
+        case INDEX_op_tci_ld64_st64:
+        case INDEX_op_tci_ld64_add:
+        case INDEX_op_tci_ld64_add_st64:
             tci_args_rrs(insn, &r0, &r1, &ofs);
             ptr = (void *)(regs[r1] + ofs);
             regs[r0] = *(uint64_t *)ptr;
             break;
         case INDEX_op_st_i64:
+        case INDEX_op_tci_st64_st64:
             tci_args_rrs(insn, &r0, &r1, &ofs);
             ptr = (void *)(regs[r1] + ofs);
             *(uint64_t *)ptr = regs[r0];
@@ -2265,6 +2273,59 @@ __attribute__((noinline)) uintptr_t tci_hot_loop(CPUArchState *env, uint32_t *st
         BB_BRC(W_, 8, U_, <=) BB_BRC(W_, 9, U_, >)
         BB_BRC_ALL(32, int32_t, uint32_t)
         BB_BRC_ALL(64, int64_t, uint64_t)
+#define BB_LD64() do { tci_args_rrs(insn, &r0, &r1, &ofs); R[r0] = *(uint64_t *)(R[r1] + ofs); insn = *tb_ptr++; } while (0)
+#define BB_ADD() do { tci_args_rrr(insn, &r0, &r1, &r2); R[r0] = R[r1] + R[r2]; } while (0)
+#define BB_ST64() do { tci_args_rrs(insn, &r0, &r1, &ofs); *(uint64_t *)(R[r1] + ofs) = R[r0]; } while (0)
+        case INDEX_op_tci_head2:        /* TB head: load the exit request, leave if it is negative */
+        case INDEX_op_tci_head3: {      /* ... and the store that follows it */
+            uint32_t w0, w1, op0 = extract32(insn, 0, 8);
+            tci_args_rrs(insn, &r0, &r1, &ofs);
+            R[r0] = *(uint32_t *)(R[r1] + ofs);
+            BB_MOVI_OF(tb_ptr[0]);
+            w0 = tb_ptr[1];
+            w1 = tb_ptr[2];
+            tb_ptr += 3;
+            if (unlikely((int32_t)R[extract32(w0, 12, 4)] < (int32_t)R[extract32(w0, 16, 4)])) {
+                tb_ptr = (uint32_t *)((uint8_t *)tb_ptr + sextract32(w1, 12, 20));
+            } else if (op0 == INDEX_op_tci_head3) {
+                insn = *tb_ptr++;
+                tci_args_rrs(insn, &r0, &r1, &ofs);
+                *(uint8_t *)(R[r1] + ofs) = R[r0];
+            }
+            break;
+        }
+        case INDEX_op_tci_ld64_movi_add_st64:
+            BB_LD64();
+            BB_MOVI_OF(insn);
+            insn = *tb_ptr++;
+            BB_ADD();
+            insn = *tb_ptr++;
+            BB_ST64();
+            break;
+        case INDEX_op_tci_ld64_add_st64:
+            BB_LD64();
+            BB_ADD();
+            insn = *tb_ptr++;
+            BB_ST64();
+            break;
+        case INDEX_op_tci_ld64_add:
+            BB_LD64();
+            BB_ADD();
+            break;
+        case INDEX_op_tci_ld64_st64:
+            BB_LD64();
+            BB_ST64();
+            break;
+        case INDEX_op_tci_add_st64:
+            BB_ADD();
+            insn = *tb_ptr++;
+            BB_ST64();
+            break;
+        case INDEX_op_tci_st64_st64:
+            BB_ST64();
+            insn = *tb_ptr++;
+            BB_ST64();
+            break;
         case INDEX_op_tci_ld64_movi_add:
             tci_args_rrs(insn, &r0, &r1, &ofs);
             R[r0] = *(uint64_t *)(R[r1] + ofs);
@@ -2562,8 +2623,8 @@ static __attribute__((noinline)) void bb_cold_note(const uint32_t *p)
     }
 }
 
-int bb_tci_fuse = 15;  /* /bootbox-tune tcifuse=N: fused interpreter forms, bits: 1 no access barriers, 2 compare+branch,
-                        * 4 movi+add, 8 movi+store; 0 = none (tcg/wasm32/tcg-target.c.inc) */
+int bb_tci_fuse = 31;  /* /bootbox-tune tcifuse=N: fused interpreter forms, bits: 1 no access barriers, 2 compare+branch,
+                        * 4 movi+add, 8 movi+store, 16 TB head and store sequences; 0 = none (tcg/wasm32/tcg-target.c.inc) */
 int bb_ld_deopt;    /* /bootbox-tune lddeopt=1: see tcg_wasm_out_ld_deopt (tcg/wasm32/tcg-target.c.inc) */
 uint32_t bb_st_deopt;
 
