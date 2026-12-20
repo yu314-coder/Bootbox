@@ -213,6 +213,26 @@ static const DisplayChangeListenerOps bbd_ops = {
     .dpy_cursor_define = bbd_cursor,
 };
 
+/*
+ * A PC's own VGA card (an operating system booted from a CD or disk image, no virtio GPU): the card draws
+ * into its surface only when a listener asks for a refresh, so this listener asks on QEMU's display timer.
+ * The virtio GPU pushes its updates and keeps the timer-less ops above.
+ */
+static void bbd_refresh(DisplayChangeListener *dcl)
+{
+    graphic_hw_update(dcl->con);
+}
+
+static const DisplayChangeListenerOps bbd_vga_ops = {
+    .dpy_name = "bbdisplay-vga",
+    .dpy_gfx_update = bbd_update,
+    .dpy_gfx_switch = bbd_switch,
+    .dpy_gfx_check_format = bbd_check_format,
+    .dpy_mouse_set = bbd_mouse,
+    .dpy_cursor_define = bbd_cursor,
+    .dpy_refresh = bbd_refresh,
+};
+
 static bool bbd_has(const char *type)
 {
     bool found = false;
@@ -225,18 +245,21 @@ static void bbd_machine_ready(Notifier *n, void *data)
 {
     static DisplayChangeListener dcl;
     QemuConsole *con = NULL;
+    bool vgpu = false;
     /* the virtio GPU's console if there is one (a PC also has its VGA console), else the first graphic one */
     for (int i = 0; ; i++) {
         QemuConsole *c = qemu_console_lookup_by_index(i);
         if (!c) break;
         if (!qemu_console_is_graphic(c)) continue;
         Object *dev = object_property_get_link(OBJECT(c), "device", NULL);
-        if (dev && object_dynamic_cast(dev, "virtio-gpu-base")) { con = c; break; }
+        if (dev && object_dynamic_cast(dev, "virtio-gpu-base")) { con = c; vgpu = true; break; }
         if (!con) con = c;
     }
-    bbdisp[20] = (bbd_has(TYPE_VIRTIO_TABLET) ? 1 : 0) | (bbd_has(TYPE_VIRTIO_KEYBOARD) ? 2 : 0);
+    /* bit 2: a plain PC (VGA card, PS/2 keyboard, USB tablet) - input goes through the same mailbox */
+    bbdisp[20] = (bbd_has(TYPE_VIRTIO_TABLET) ? 1 : 0) | (bbd_has(TYPE_VIRTIO_KEYBOARD) ? 2 : 0) |
+                 (con && !vgpu ? 4 : 0);
     if (!con) return;
-    dcl.ops = &bbd_ops;
+    dcl.ops = vgpu ? &bbd_ops : &bbd_vga_ops;
     dcl.con = con;
     register_displaychangelistener(&dcl);
     bbdisp[21] = 1;

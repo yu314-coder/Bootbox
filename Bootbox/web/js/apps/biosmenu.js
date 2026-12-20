@@ -463,6 +463,8 @@
         return cores + (cores === 1 ? " core" : " cores") + " · " + gb(Math.max(c.ram || 0, e.ram || 0)) + " · " + isa;
       }
       if (e.id === "android64") return "4 cores · " + gb(e.ram) + " · resumes at the home screen";
+      const pc = e.guest ? 1 : Math.max(1, Math.min(8, +ec.pcCores || 1));   // your own image: 2+ cores = the multi-core engine
+      if (pc > 1) return pc + " cores · " + gb(Math.min(1536, Math.max(1024, c.ram || 0, e.ram || 0))) + " · PC on the multi-core engine";
       return "1 core · " + gb(e.fixedRam ? (e.ram || 256) : Math.max(c.ram || 0, e.ram || 256)) + " · 32-bit PC";
     }
 
@@ -674,7 +676,7 @@
     s.interp = ecNow.interp2 === "classic" ? "classic" : "fast";
     let resetSafe = false;
     // Reflect the emulator's actual internet + resume state (it stores these in its own config).
-    try { const ec = emuCfg(); s.netInternet = (ec.netRelay !== "off"); s.resumeState = (ec.resumeState !== false); if (+ec.cores64) s.cores = +ec.cores64; s.gpuOn = ec.gpu !== "off"; } catch (e) {}
+    try { const ec = emuCfg(); s.netInternet = (ec.netRelay !== "off"); s.resumeState = (ec.resumeState !== false); if (+ec.cores64) s.cores = +ec.cores64; s.pcCores = Math.max(1, Math.min(8, +ec.pcCores || 1)); s.gpuOn = ec.gpu !== "off"; } catch (e) {}
     // Reflect the real background-grace setting (lives in native UserDefaults, not the JS config).
     const BG_SEC = { "About 30 s": 30, "Off": 0 };
     let store = null, dev = null, storeLoading = onDevice(), armed = null, armTimer = null, busyDel = false;
@@ -732,7 +734,12 @@
     function coresField() {
       return { t: "stepper", label: "CPU Cores", key: "cores", min: 1, max: 8, step: 1,
             sub: dev && dev.perfCores ? "this " + devWord() + " has " + dev.perfCores + " fast cores — " + Math.min(8, dev.perfCores) + " recommended" : "Linux (Desktop & Terminal)",
-            help: "Each emulated core runs on its own " + devWord() + " core. " + (dev && dev.perfCores ? "This " + devWord() + " has " + dev.perfCores + " performance cores and " + dev.effCores + " efficiency cores: up to " + dev.perfCores + " vCPUs all run on fast cores; more land on efficiency cores, which are several times slower, so single-thread speed drops and multi-thread gains little. " : "Cores beyond the iPad's performance cores land on its slower efficiency cores. ") + "More cores also run hotter and use more battery; 1 = battery saver. Linux (Desktop & Terminal) only, on the next boot. Android always uses 4 (its snapshot) and your own 32-bit images (v86) use 1." };
+            help: "Each emulated core runs on its own " + devWord() + " core. " + (dev && dev.perfCores ? "This " + devWord() + " has " + dev.perfCores + " performance cores and " + dev.effCores + " efficiency cores: up to " + dev.perfCores + " vCPUs all run on fast cores; more land on efficiency cores, which are several times slower, so single-thread speed drops and multi-thread gains little. " : "Cores beyond the iPad's performance cores land on its slower efficiency cores. ") + "More cores also run hotter and use more battery; 1 = battery saver. Linux (Desktop & Terminal) only, on the next boot. Android always uses 4 (its snapshot); your own images have their own setting (Advanced)." };
+    }
+    function pcCoresField() {
+      return { t: "stepper", label: "CPU Cores — Your Images", key: "pcCores", min: 1, max: 8, step: 1,
+            sub: s.pcCores > 1 ? "PC on the multi-core engine" : "classic 32-bit engine",
+            help: "For the CD and disk images you import. 1 = the classic engine: a 32-bit PC with one processor, the most compatible, and it can save and resume the machine. 2 or more = the image starts as a PC on the multi-core engine: 32- and 64-bit systems run, and a system that supports several processors uses them all. That engine needs GPU Acceleration on, reads the image from this device as needed, and keeps changes to a disk image only until the guest stops. If a system does not start with several cores, set this back to 1." };
     }
     function isaField() {
       return { t: "select", label: "Instruction Set", sub: "Linux (Desktop & Terminal)", key: "isaChoice", opts: ["all", "std", "custom"], render: v => ({ all: "All", std: "Standard", custom: "Custom" })[v],
@@ -787,6 +794,7 @@
         return [
           { t: "sep", label: "Processor" },
           coresField(),
+          pcCoresField(),
           isaField(),
           ...(s.isaChoice === "custom" ? [
             { t: "sep", label: "Instructions (Custom)" },
@@ -883,7 +891,7 @@
     bootBtnS.title = "Save the settings and start " + prefSys.name;
     bootBtnS.onclick = () => doAction("boot:" + prefSys.id);
     // unsaved-changes marker: the settings as they were when Setup opened (or after the async reads)
-    const snap = () => JSON.stringify([s.ram, s.cores, s.bootOrder, s.netInternet, s.resumeState, s.bgRun, s.cpuFeatures, s.isaChoice,
+    const snap = () => JSON.stringify([s.ram, s.cores, s.pcCores, s.bootOrder, s.netInternet, s.resumeState, s.bgRun, s.cpuFeatures, s.isaChoice,
       s.verboseBoot, s.autoBoot, s.defaultBoot, s.interp, s.jitPreset, s.mitigationsOff, String(s.kernelExtra || "").trim(), resetSafe]);
     let base = null;
     const dirty = () => base !== null && snap() !== base;
@@ -1025,6 +1033,7 @@
         else ec.netRelay = "off";
         ec.resumeState = s.resumeState;
         ec.cores64 = clamp(+s.cores || 2, 1, 8);   // the same setting as the emulator toolbar's cores menu
+        ec.pcCores = clamp(+s.pcCores || 1, 1, 8);   // your own images: 2+ = a PC on the multi-core engine (emulator.js pcGuest)
         if (s.gpuOn === false) ec.gpu = "off"; else delete ec.gpu;   // read by emulator.js (desktop: -device bbgpu)
         // the interpreter is the toolbar's setting too; a new pick restarts the crash fallback, as there
         if ((ec.interp2 === "classic" ? "classic" : "fast") !== s.interp) { ec.interp2 = s.interp; ec.q64safe6 = { level: 0 }; }

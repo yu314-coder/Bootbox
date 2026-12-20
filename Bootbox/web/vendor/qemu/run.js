@@ -91,7 +91,9 @@
       bootScan();
       let p = null; try { p = self.BootboxLazyPack && self.BootboxLazyPack.progress(); } catch (e) {}
       const snap = p && p.snapshot && p.snapshot.size ? p.snapshot : null;
-      const marks = opts.touchGuest
+      const marks = opts.pcGuest
+        ? [["Start the x86-64 engine", !!bootP.engine], ["Start the PC", false]]
+        : opts.touchGuest
         ? [["Start the ARM64 engine", !!bootP.engine], ["Load the saved Android state", !!(snap && snap.read >= snap.size)], ["Connect the screen", false]]
         : [["Start the x86-64 engine", !!bootP.engine], ["Boot the Linux kernel", !!bootP.kernel], ["Start the system", !!bootP.system], ["Open the desktop", false]];
       if (opts.touchGuest && !snap && bootP.engine) marks[1][1] = !!bootP.handed;
@@ -157,6 +159,25 @@
     await loadScript(base + "load.js");
     await loadScript(base + "arg-module.js");
     if (pack && Array.isArray(pack.args) && pack.args.length && self.Module) self.Module.arguments = pack.args.map(String);
+    // Files from the app bundle that the engine needs before it starts (pcMachine below: the PC's firmware).
+    if (Array.isArray(opts.preFiles) && opts.preFiles.length && self.Module) {
+      (self.Module.preRun = self.Module.preRun || []).push((mod) => {
+        mod = mod || self.Module;
+        for (const f of opts.preFiles) {
+          const dep = "pre " + f.path, slash = f.path.lastIndexOf("/");
+          const dir = f.path.slice(0, slash) || "/", name = f.path.slice(slash + 1);
+          mod.addRunDependency(dep);
+          fetch(new URL(f.url, location.href).href)
+            .then((r) => { if (!r.ok) throw new Error(f.url + " HTTP " + r.status); return r.arrayBuffer(); })
+            .then((b) => {
+              try { mod.FS_createPath("/", dir.replace(/^\//, ""), true, true); } catch (e) {}
+              mod.FS_createDataFile(dir, name, new Uint8Array(b), true, true, true);
+              mod.removeRunDependency(dep);
+            })
+            .catch((e) => { opts.onError && opts.onError(e instanceof Error ? e : new Error(String(e))); });
+        }
+      });
+    }
     // RAM control: the toolbar value (opts.ram) overrides the baked "-m" so it's no longer locked.
     if (opts.ram && self.Module && self.Module.arguments) {
       const a = self.Module.arguments, i = a.indexOf("-m");
@@ -441,7 +462,7 @@
       .then((m) => { __RFB = m.default; return m.default; }).catch(() => null);
     // Direct display (desktop v21+): the guest's virtio-gpu screen read straight from engine memory
     if (opts.directDisplay && self.__bbDirect !== false)
-      import(new URL("vendor/novnc/core/bbdirect.js?v=1", location.href).href).then((m) => { __Direct = m; }).catch(() => {});
+      import(new URL("vendor/novnc/core/bbdirect.js?v=2", location.href).href).then((m) => { __Direct = m; }).catch(() => {});
     toTerm("[boot] serving=" + location.protocol + " isolated=" + self.crossOriginIsolated + " ram=" + (opts.ram || "?") + "M");
     say("64-bit: loading engine module…");
     const engineJs = new URL(engineModuleBase + "out.js" + engineQuery, location.href).href;
@@ -1004,5 +1025,30 @@
     opts.onReady && opts.onReady({ xterm, term: xterm, fs: shareFs, connectGui });
   }
 
-  self.QEMU_WASM = { run };
+  /*
+   * A whole PC for an operating system the user brought as a CD or disk image: SeaBIOS, the standard VGA
+   * card, an IDE CD-ROM or disk, a PS/2 keyboard and a USB tablet, on the multi-core engine. The image is
+   * the "pack": one file read on demand from `url` (it must answer Range requests), so its size does not
+   * count against the page's memory. Disk writes stay in memory until the guest stops. The screen and the
+   * input go through the GPU bridge device's direct display (engine/bbgpu/bbgpu.c, the VGA listener).
+   *   m: { url, size, kind: "cdrom" | "hda" | "fda", ram (MB), net: "host:port" of the netstack or "" }
+   * Returns the pack and preFiles options for run().
+   */
+  function pcMachine(m) {
+    const disk = "/pack/disk.img";
+    const drive = m.kind === "hda" ? ["-drive", "file=" + disk + ",format=raw,if=ide,index=0,media=disk", "-boot", "c"]
+      : m.kind === "fda" ? ["-drive", "file=" + disk + ",format=raw,if=floppy,index=0", "-boot", "a"]
+      : ["-drive", "file=" + disk + ",format=raw,if=ide,index=2,media=cdrom,readonly=on", "-boot", "d"];
+    const net = m.net ? ["-netdev", "socket,id=vmnic,connect=" + m.net, "-device", "e1000,netdev=vmnic,mac=02:00:00:00:00:01,romfile="]
+      : ["-nic", "none"];
+    const args = ["-display", "none", "-serial", "none", "-parallel", "none", "-monitor", m.monitor ? "stdio" : "none", "-machine", "pc", "-cpu", "qemu64,+ssse3,+sse4.1,+sse4.2,+popcnt,+cx16,+rdrand",
+      "-m", (m.ram || 1024) + "M", "-accel", "tcg,tb-size=256,thread=multi", "-smp", "2", "-L", "/pack/",
+      "-vga", "std", "-usb", "-device", "usb-tablet", "-rtc", "base=localtime"].concat(drive, net);
+    return {
+      pack: { url: m.url, size: m.size, files: [{ filename: disk, start: 0, end: m.size }], args },
+      preFiles: ["bios-256k.bin", "vgabios-stdvga.bin", "kvmvapic.bin"].map((n) => ({ path: "/pack/" + n, url: "vendor/qemu-pc/" + n })),
+    };
+  }
+
+  self.QEMU_WASM = { run, pcMachine };
 })();

@@ -65,10 +65,11 @@ export function directInfo() {
     } catch (e) { return null; }
 }
 
-// true once the guest drives the virtio-gpu scanout and the tablet + keyboard exist
+// true once the guest drives the screen and the engine has a pointer + keyboard for it
 export function directReady() {
     const i = directInfo();
-    return !!(i && i.listener && i.live && (i.input & 3) === 3);
+    // input: bits 0-1 = virtio tablet + keyboard (Linux desktop), bit 2 = a plain PC (PS/2 keyboard, USB tablet)
+    return !!(i && i.listener && i.live && ((i.input & 3) === 3 || (i.input & 4)));
 }
 
 export class DirectChannel {

@@ -1510,7 +1510,12 @@
           }
           ramInput.value = Math.min(g.maxRam || 1536,
             Math.max(g.minRam || 64, c.ram || g.ram || 512));   // restore RAM within this guest's safe range
-          coresSel.style.display = (g.boot === "q64") ? "" : "none";   // cores apply to the 64-bit guests
+          // cores apply to the 64-bit guests - and to the user's own image: 1 core = the classic 32-bit engine,
+          // 2 or more = a PC on the multi-core engine (bootPc)
+          coresSel.style.display = (g.boot === "q64" || g.id === "custom") ? "" : "none";
+          if (g.id === "custom") coresSel.value = String(+cfg().pcCores || 1);
+          else if (coresSel.__own) coresSel.value = String(+cfg().cores64 || +g.cores || 2);
+          coresSel.__own = g.id === "custom";
           interpSel.style.display = g.fastTci ? "" : "none";   // the hot-loop interpreter: Linux guests + Android
           const maxCores = g.maxCores || 8, minCores = g.minCores || 1;
           // A warm-snapshot guest (Android) resumes ONLY at the vCPU count it was captured with, so
@@ -1527,7 +1532,7 @@
         ramInput.addEventListener("change", () => { const v = Math.max(64, +ramInput.value || 0); if (v) setCfg({ ram: v }); });
         // CPU cores (64-bit guests): remembered across boots; the UEFI-Setup value seeds this boot.
         const initialGuest = GUESTS.find(x => x.id === guestSel.value) || GUESTS[0];
-        coresSel.value = String(+args.cores || +c.cores64 || +initialGuest.cores || 2);
+        coresSel.value = String(+args.cores || (initialGuest.id === "custom" ? +c.pcCores || 1 : +c.cores64 || +initialGuest.cores || 2));
         if (!coresSel.value) coresSel.value = "2";   // guard: unknown value -> select falls back
         if (+coresSel.value > (initialGuest.maxCores || 8)) coresSel.value = String(initialGuest.maxCores || 8);
         if (+coresSel.value < (initialGuest.minCores || 1)) coresSel.value = String(initialGuest.minCores || 1);
@@ -1545,6 +1550,14 @@
             o.textContent = o.value + (live && o.selected && +o.value !== +window.__q64Smp ? " on reboot" : " cores");
         }
         coresSel.addEventListener("change", () => {
+          if (guestSel.value === "custom") {
+            setCfg({ pcCores: +coresSel.value || 1 });
+            markCores();
+            try { status.textContent = +coresSel.value > 1
+              ? coresSel.value + " cores: the image starts as a PC on the multi-core engine (systems that support several processors use them all). Applies on the next start."
+              : "1 core: the image starts on the classic engine. Applies on the next start."; } catch (e) {}
+            return;
+          }
           setCfg({ cores64: +coresSel.value || 2 });
           markCores();
           try { status.textContent = "CPU cores set to " + coresSel.value + " — applies on the next boot (press ⏻ Start to reboot)." + (window.__q64Live && window.__q64Smp ? " The guest is running with " + window.__q64Smp + " now." : ""); } catch (e) {}
@@ -1553,8 +1566,14 @@
         async function boot() {
           const g = GUESTS.find(x => x.id === guestSel.value) || GUESTS[0];
           qemuTerm = null; qemuFs = null;   // reset; boot64 re-sets them once the 64-bit terminal is ready
+          // The user's own image with more than one core: a PC on the multi-core engine (same reload rule).
+          let pc = null;
+          if (g.id === "custom" && +coresSel.value > 1) {
+            pc = await pcGuest();
+            if (pc) setCfg({ img: imgInput.value.trim(), kind: pc.pc.kind, pcCores: +coresSel.value });
+          }
           // 64-bit mode runs on a different engine (QEMU-Wasm), not v86.
-          if (g.boot === "q64") {
+          if (g.boot === "q64" || pc) {
             setCfg({ guest: g.id });
             // If a 64-bit engine already ran in this realm, we CANNOT cleanly re-instantiate it (emscripten
             // workers + wasm SharedMemory are one-shot). Reload the page for a fresh realm and auto-resume the
@@ -1576,7 +1595,7 @@
               location.reload();
               return;
             }
-            return boot64(g);
+            return boot64(pc || g);
           }
           const kernelBoot = g.boot === "kernel";
           const img = g.id === "custom" ? imgInput.value.trim() : g.url;
@@ -1737,6 +1756,33 @@
         }
         // 64-bit mode (x86_64) via QEMU-Wasm. Heavier than v86 but runs modern
         // 64-bit software. The QEMU-Wasm pack is bundled under web/vendor/qemu.
+        // The user's own CD or disk image as a PC on the multi-core engine (run.js pcMachine). Needs the image
+        // in the app's storage (read on demand with Range requests) and the GPU bridge device, which carries
+        // the screen and the input. Returns null, with the reason on the status line, when it cannot be used:
+        // the caller then starts the classic engine.
+        async function pcGuest() {
+          const img = imgInput.value.trim();
+          let kind = kindSel.value;
+          if (/\.iso(\?|$)/i.test(img)) kind = "cdrom";
+          const why = (t) => { try { status.textContent = t + " Starting on 1 core."; } catch (e) {} return null; };
+          if (!img) return null;
+          if (img.indexOf("vmres://") !== 0 || location.protocol !== "http:") return why("More than one core needs an image stored in Bootbox, not a web address.");
+          if (cfg().gpu === "off") return why("More than one core needs GPU Acceleration on (UEFI Setup).");
+          if (!self.crossOriginIsolated) return why("The multi-core engine is not available here.");
+          const url = resolveVmres(img);
+          let size = 0;
+          try {
+            const r = await fetch(url, { headers: { Range: "bytes=0-0" }, cache: "no-store" });
+            size = +((r.headers.get("Content-Range") || "").split("/")[1] || 0);
+            try { await r.arrayBuffer(); } catch (e) {}
+          } catch (e) {}
+          if (!size) return why("The image could not be read.");
+          const name = decodeURIComponent(img.split("/").pop() || "PC");
+          return { id: "custom", name, boot: "q64", pc: { url, size, kind }, base: "vendor/qemu-aload/", gui: true, gpu: true,
+            directDisplay: true, ram: 1024, minRam: 256, maxRam: 1536, fastTci: true,
+            tune: { max: 40000, lazywasm: 1, share: 1, gcmem: 300, regtier: 200000 } };
+        }
+
         async function boot64(g) {
           setState("Booting…");
           status.textContent = "Loading 64-bit engine (QEMU-Wasm, x86_64)…";
@@ -1779,7 +1825,7 @@
                 if (x && x.onclick) x.onclick(); else { dlCard.close(); setState("Idle"); status.textContent = "Download cancelled."; }
               },
             });
-            for (;;) {
+            for (; !g.pc;) {
               try { await ensureRootfs(g, status, setState, { noUpdate: !!(args && args.noUpdate), ui: dlCard }); break; }
               catch (e) {
                 const why = (e && e.message) || String(e);
@@ -1797,6 +1843,7 @@
             // version (MemoryProbe; 0/unknown on a Mac or in a browser) and iOS kills the page outright
             // past it. Besides guest RAM the page needs ~1 GB (engine, WebKit's compiled code, buffers).
             let ramMB = Math.min(g.maxRam || 1536, Math.max(g.minRam || 64, +ramInput.value || g.ram || 1536));
+            if (g.pc) ramMB = Math.max(ramMB, 1024);   // the classic engine's small default starves a system that uses several cores
             let memNote = "";
             try {
               // The app measures it once per iOS version, right after launch (~30 s). Don't compete
@@ -1914,6 +1961,10 @@
               base: g.base || "vendor/qemu/",   // per-guest engine/rootfs dir (qemu-aload = the Python/Wine Alpine)
               // an updated guest image (ensureRootfs): its file in the imports store, file table and QEMU arguments
               pack: g._pack ? { url: location.origin + "/vmres/" + rawName(g._pack.name), files: g._pack.files, size: g._pack.rawSize, args: g._pack.args } : undefined,
+              // the user's own image as a PC: the image is the pack, the firmware comes from the app (pack + preFiles)
+              ...(g.pc ? window.QEMU_WASM.pcMachine({ url: g.pc.url, size: g.pc.size, kind: g.pc.kind, ram: ramMB,
+                net: NET_BASE.replace(/^wss?:\/\//, "").replace(/\/.*$/, "") }) : {}),
+              pcGuest: !!g.pc,
               engineBase: g.engineBase || undefined,   // terminal support files; Android may use a distinct engine module
               engineModuleBase: g.engineModuleBase || undefined,
               wasm: g.wasm || "qemu-system-x86_64.wasm",   // engine binary name (aarch64 guest = qemu-system-aarch64.wasm)
@@ -1926,15 +1977,15 @@
               compressedVnc: !!g.android,
               touchGuest: !!g.android,   // touches go straight to Android's touchscreen (run.js installDirectTouch)
               cpuModelId: g.cpuModelId,
-              cpuFlags: !g.android ? biosCpuFlags() : undefined,
-              kernelArgs: !g.android ? biosKernelArgs() : undefined,
-              extraArgs: g.gpu && cfg().gpu !== "off"
+              cpuFlags: !g.android && !g.pc ? biosCpuFlags() : undefined,
+              kernelArgs: !g.android && !g.pc ? biosKernelArgs() : undefined,
+              extraArgs: g.pc ? ["-device", "bbgpu"] : g.gpu && cfg().gpu !== "off"
                 ? ["-device", "bbgpu"].concat(g.directDisplay ? ["-vga", "none", "-device", "virtio-gpu-pci,xres=" + directSize()[0] + ",yres=" + directSize()[1],
                     "-device", "virtio-tablet-pci", "-device", "virtio-keyboard-pci"] : [])
                 : undefined,
               directDisplay: !!(g.directDisplay && g.gpu && cfg().gpu !== "off"),
               safeNote: safe.level ? level.name : undefined,   // shown on the "Connecting…" line
-              vncLabel: g.android ? "Android" : undefined,
+              vncLabel: g.android ? "Android" : g.pc ? g.name : undefined,
               bootTitle: g.name,   // the start-up card on the screen of a full-screen guest (run.js bootInfo)
               bootCard: g.gui ? (t, info) => { try { panel64.setGuiStatus(t, info); } catch (e) {} } : undefined,
               appsKey: g.id === "x64pwd",   // desktop panel's Apps button -> openbox's menu key (run.js installAppsKey)
@@ -1955,7 +2006,9 @@
                   try { panel64.showGui(); } catch (e) {}   // the desktop IS the GUI → connect immediately
                   if (g.android) { try { installAndroidShell(panel64); } catch (e) { console.log("[shell] " + e); } }
                   if (g.android) { try { androidDeveloperOptions(); } catch (e) { console.log("[dev] " + e); } }
-                  status.textContent = g.android
+                  status.textContent = g.pc
+                    ? "Running — " + g.name + " as a PC with " + (window.__q64Smp || 2) + " cores. Changes to a disk image last until the guest stops."
+                    : g.android
                     ? "Running — Android 12 (ARM64). Touch the screen directly; ⌨ Keyboard types text."
                     : "Running — Linux desktop. Tap Apps (bottom-left) or long-press the desktop for programs; ⌨ Keyboard types into the focused window.";
                 } else {        // [ terminal | GUI ]: blank GUI until you launch an X program from the terminal
