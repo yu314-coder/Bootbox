@@ -97,9 +97,37 @@ described in [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
 
 ---
 
-## What's new in 1.1
+## What's new in 1.2
 
-1.1 is in TestFlight; the App Store still has 1.0.
+1.2 is in TestFlight and waiting for App Store review; the App Store has 1.1.
+
+- **Faster multi-core:** WebKit compiles a WebAssembly atomic load to a locked read-modify-write, so
+  eight guest cores queued behind reads that never needed a lock. The hot reads are plain loads now:
+  sysbench with 8 threads 850 → 2,212 events/s, CPU-Z multi-core 36 → 61–67 on the Mac.
+- **Faster single-core:** short forward jumps stay inside one compiled block (sysbench +30% under
+  WebKit), an indirect jump (a return, a call through a table) finds its target in compiled code
+  instead of calling a helper (a Python workload takes 7% fewer host cycles), and the interpreter that
+  runs code before it is compiled does the commonest instruction sequences in one step (desktop
+  programs start 15% faster).
+- **Faster 3D:** the Linux desktop's GPU driver no longer waits on the display server or the GPU
+  every frame and reuses its buffers; glmark2 on an iPad Air (M3) went from 244 to 5,129. Vertex-shader
+  textures and face culling into textures work, so more scenes draw correctly.
+  See [The GPU bridge](#the-gpu-bridge).
+- **Your own CD and disk images as a multi-core PC:** UEFI Setup › Advanced › **CPU Cores – Your
+  Images** (2–8) runs an imported `.iso`/`.img` on the 64-bit engine as a standard PC (VGA, IDE,
+  1 GB RAM), with the image read on demand. With 1 core they run on the 32-bit engine as before.
+- **A download screen** with speed, time left, the steps, **Cancel** and **Try again**; the boot menu
+  shows each system's whole description and the free space.
+- **Android image v15:** typing from the keyboard works again, a **Web** browser is in the guest, and
+  the clock and the default route are set by a service in the guest.
+- **Linux Desktop images v23–v26:** the GPU driver work above, a CPU-Z window that opens sooner, and
+  one Web browser entry (the guest's own browser).
+- **iPhone:** the upright Linux desktop fills the screen; UEFI Setup's header and footer no longer
+  overlap.
+- Guest images are listed in a hosted index, so new Linux and Android images arrive without an app
+  update.
+
+## What's new in 1.1
 
 - **A redesigned UEFI Setup:** touch-sized controls, real version and device information, only
   settings that do something: CPU cores, instruction set, guest RAM, the engine's interpreter and
@@ -143,10 +171,10 @@ described in [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
 
 | System | Arch | Cores | Highlights | Download |
 |---|---|---|---|---|
-| **Linux (Desktop)** | x86-64 | **1–8 (default 2)** | Openbox + tint2 desktop · **WebKit web browser** (links can also open in the device's own browser) · PCManFM · terminal · Python 3.12 · **Benchmarks hub** (CPU-Z, 7-Zip, sysbench, glmark2, web) | ~410 MB, once |
+| **Linux (Desktop)** | x86-64 | **1–8 (default 2)** | Openbox + tint2 desktop · **WebKit web browser** · PCManFM · terminal · Python 3.12 · **Benchmarks hub** (CPU-Z, 7-Zip, sysbench, glmark2, web) | ~410 MB, once |
 | **Linux (Terminal)** | x86-64 | **1–8 (default 2)** | Alpine · Python 3.12 + pip · real internet · file browser · `mc` · **wine-staging 11.5, esync on by default, warm prefix** | ~310 MB, once |
 | **Android 12 AOSP** | **ARM64** | 4 | Full Android framework + ART (arm64-v8a, so apps with ARM-only code run) · drawn on the device's GPU · direct multi-touch · Lawnchair home · **web browser** (tabs, address / search bar) · **▤ Shell** (root terminal) · internet · resumes from a home-screen snapshot in seconds · writable `/data` | ~1 GB, once |
-| **Your own images** | i686 (v86) | 1 | Import `.iso`/`.img` (for example your own Windows install media) via the Files app; paired save-states resume in ~1 s | — |
+| **Your own images** | i686 (v86), or x86-64 PC with 2–8 cores | **1–8 (default 1)** | Import `.iso`/`.img` (for example your own Windows install media) via the Files app; with 1 core, paired save-states resume in ~1 s; with 2–8 cores (UEFI Setup › Advanced) the image runs as a multi-core PC on the 64-bit engine | — |
 
 The **app itself is ~68 MB.** Guest images are **not bundled** — each system downloads
 once from GitHub Releases and is cached (delete it in the Files app › Bootbox › System Images, or
@@ -158,16 +186,25 @@ guest images are fetched on demand.
 
 ## Performance
 
-Measured with build 44 (1.1), Linux Desktop guest with 8 cores, in WebKit, the engine the iPad
-runs. The Mac was busy with other work during its runs, so those are on the low side.
+Measured with 1.2 (the same code as TestFlight 1.3 builds 6–8), Linux Desktop guest with 8 cores,
+in WebKit, the engine the iPad runs. Scores move with heat and with what else the device is doing:
+the same iPad scored 11.4 / 40.1 in CPU-Z right after a GPU run.
 
-| Benchmark | iPad (3 December 2026) | Apple M4 Mac |
+| Benchmark | iPad Air (M3), 19 December 2026 | Apple M4 Mac, 21 December 2026 |
 |---|---|---|
-| CPU-Z, single / multi thread | **7.5 / 22.8** | **12–17 / 34–40** |
-| sysbench CPU, single / multi thread | **121 / 456** events/s (3.8× scaling) | – |
-| GPU: glmark2 on the Bootbox GPU bridge | **204** | **225–235** |
-| GPU: glmark2, Desktop image v23 / v24 (4 December 2026) | – | **8155 / 8502** with the Mac idle (1927 with the Mac busy; iPad simulator's Safari, busy: 1355) |
-| Android 12 (ARM64) CoreMark | – | **2250–2680** |
+| CPU-Z, single / multi thread | **13.5 / 67.3** | **18–20 / 75–82** |
+| sysbench CPU, 1 / 8 threads | – | **600–610 / 2,880–3,100** events/s |
+| GPU: glmark2 on the Bootbox GPU bridge | **5,129** | **4,900–7,800** |
+| Android 12 (ARM64) CoreMark, 1 copy / 4 copies | – | **3,200–3,400 / 9,700–11,200** |
+
+The same iPad Air over the releases:
+
+| Build | CPU-Z single / multi | glmark2 |
+|---|---|---|
+| 1.1 (build 31) | 8.5 / 22.0 | 199 |
+| 1.1 (build 39) | 9.8 / 31.8 | 244 |
+| 1.2 (build 1) | 10.1 / 31.7 | 5,650 |
+| 1.2 (build 7) | 13.5 / 67.3 | 5,129 |
 
 The scores hold over ten passes in a row; before build 41 they fell to a tenth after about 12 minutes.
 
@@ -287,6 +324,17 @@ than the WebAssembly layer. What made the difference, build by build:
   compiled code in a 512 MB pool and frees the code of dropped blocks only on a full collection,
   which a busy guest never triggered. Every engine thread now asks for one once a second; the pool
   stays near 90 MB instead of filling.
+- **Plain loads for hot atomic reads** (1.2). WebKit turns a WebAssembly `atomic.load` into a locked
+  read-modify-write; reads on every block entry made eight cores take turns. sysbench 8 threads
+  850 → 2,212 events/s.
+- **Bigger blocks** (1.2): a short forward conditional jump stays inside the block instead of ending
+  it. sysbench +30%, CPU-Z +3–6% under WebKit.
+- **Interpreter fusion** (1.2): the interpreter that runs a block before it is hot does
+  compare+branch, constant+add, constant+store and load/add/store sequences in one dispatch.
+  Desktop program launches 15% faster.
+- **Indirect jumps answered in compiled code** (1.2): the jump-cache lookup for a return or a call
+  through a table is emitted inline and the helper runs only on a miss. A Python workload takes 7%
+  fewer host cycles; CPU-Z and glmark2 are unchanged.
 
 ---
 
