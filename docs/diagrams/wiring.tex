@@ -1,83 +1,130 @@
-% How a guest's CPU and GPU are wired to the iPad. Build: pdflatex wiring.tex; pdftoppm -r 72 -png -singlefile wiring.pdf wiring
+% How a guest's CPU, screen and GPU reach the iPad. Build: pdflatex wiring.tex; pdftoppm -r 72 -png -singlefile wiring.pdf wiring
 \documentclass[tikz,border=0pt]{standalone}
 \renewcommand{\familydefault}{\sfdefault}
-\usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
+\usetikzlibrary{arrows.meta,positioning,calc}
 \definecolor{guest}{HTML}{E8F1FD}  \definecolor{guestl}{HTML}{2F6BDB}
 \definecolor{eng}{HTML}{FFF4DE}    \definecolor{engl}{HTML}{C8871A}
 \definecolor{host}{HTML}{E9F7EC}   \definecolor{hostl}{HTML}{2E8B4A}
 \definecolor{mem}{HTML}{F3E9FB}    \definecolor{meml}{HTML}{7B3FB5}
+\definecolor{stock}{HTML}{F1F1F1}  \definecolor{stockl}{HTML}{6B6B6B}
 \begin{document}
 \hyphenpenalty=10000 \exhyphenpenalty=10000 \tolerance=10000 \emergencystretch=3em
+\newcommand{\own}[1]{\textcolor{engl!75!black}{#1}}
+\newcommand{\st}[1]{{\bfseries #1}\\[1pt]}
 \begin{tikzpicture}[scale=3, transform shape,
-  font=\footnotesize, >={Stealth[length=2.2mm]},
-  box/.style={draw=#1!80!black, fill=white, rounded corners=2pt, align=center, text width=50mm, minimum height=9.5mm, inner sep=2.5pt, line width=0.5pt},
+  font=\scriptsize, >={Stealth[length=2.2mm]},
+  box/.style={draw=#1!80!black, fill=white, rounded corners=2pt, align=left, text width=74mm, inner sep=3pt, line width=0.5pt},
   gbox/.style={box=guestl}, ebox/.style={box=engl}, hbox/.style={box=hostl},
+  qbox/.style={box=stockl, fill=stock},
   mbox/.style={box=meml, fill=mem},
-  note/.style={font=\scriptsize, align=left, text=black!70},
-  lab/.style={font=\scriptsize\itshape, text=black!65, align=center, fill=white, inner sep=1pt},
-  band/.style={draw=#1, fill=#1!0, rounded corners=5pt, line width=0.8pt, inner sep=8pt},
+  cbox/.style={align=center, minimum height=9.5mm},
+  ttl/.style={font=\bfseries\small},
+  lab/.style={font=\scriptsize\itshape, text=black!65, align=center, fill=eng, inner sep=1pt},
   flow/.style={->, line width=0.7pt},
   side/.style={->, line width=0.6pt, dashed, black!65},
-  ttl/.style={font=\bfseries\small},
+  num/.style={circle, draw=black!70, fill=white, inner sep=1pt, font=\bfseries\scriptsize, minimum size=4.6mm},
 ]
+\fill[white] (-72mm,16mm) rectangle (268mm,-280mm);
+\clip (-72mm,16mm) rectangle (268mm,-280mm);
+\fill[guest, draw=guestl, rounded corners=5pt, line width=0.8pt] (-60mm,-4mm) rectangle (262mm,-50mm);
+\fill[eng,   draw=engl,   rounded corners=5pt, line width=0.8pt] (-60mm,-54mm) rectangle (262mm,-225mm);
+\fill[host,  draw=hostl,  rounded corners=5pt, line width=0.8pt] (-60mm,-229mm) rectangle (262mm,-275mm);
+\node[font=\bfseries\scriptsize, text=guestl!70!black, rotate=90] at (-64mm,-27mm) {INSIDE THE GUEST};
+\node[font=\bfseries\scriptsize, text=engl!70!black, rotate=90] at (-64mm,-139mm) {BOOTBOX ENGINE (WebAssembly, one thread per guest core)};
+\node[font=\bfseries\scriptsize, text=hostl!70!black, rotate=90] at (-64mm,-252mm) {iPadOS};
+\node[ttl] at (35mm,1mm) {CPU: how guest code is translated and run};
+\node[ttl] at (160mm,1mm) {Screen};
+\node[ttl] at (224mm,1mm) {GPU: how guest OpenGL is drawn};
+\node[qbox, text width=31mm, align=center] at (-41mm,10mm) {QEMU 8.2, unchanged};
+\node[ebox, text width=31mm, align=center] at (-3mm,10mm) {\own{Bootbox's own}};
 
-% solid white page so the picture reads on a dark page too
-\fill[white] (-70mm,10mm) rectangle (183mm,-193mm);
-\clip (-63mm,3mm) rectangle (176mm,-186mm);
-% bands (drawn first): guest, engine, host
-\fill[guest, draw=guestl, rounded corners=5pt, line width=0.8pt] (-52mm,-8mm) rectangle (172mm,-58mm);
-\fill[eng,   draw=engl,   rounded corners=5pt, line width=0.8pt] (-52mm,-63mm) rectangle (172mm,-131mm);
-\fill[host,  draw=hostl,  rounded corners=5pt, line width=0.8pt] (-52mm,-136mm) rectangle (172mm,-182mm);
-\node[font=\bfseries\scriptsize, text=guestl!70!black, rotate=90] at (-56mm,-33mm) {INSIDE THE GUEST};
-\node[font=\bfseries\scriptsize, text=engl!70!black, rotate=90, align=center] at (-57.5mm,-97mm) {BOOTBOX ENGINE\\QEMU compiled to WebAssembly};
-\node[font=\bfseries\scriptsize, text=hostl!70!black, rotate=90] at (-56mm,-159mm) {iPadOS};
-\node[ttl] at (0,-3mm) {CPU: how guest code runs};
-\node[ttl] at (72mm,-3mm) {Screen};
-\node[ttl] at (138mm,-3mm) {GPU: how guest OpenGL is drawn};
-% ---------------------------------------------------------------- CPU column (x = 0)
-\node[gbox] (prog) at (0,-22mm) {Guest program\\{\scriptsize x86-64 (Linux) or ARM64 (Android) machine code}};
-\node[ebox] (tcg) at (0,-73mm) {QEMU decoder + Bootbox code generator\\{\scriptsize guest code $\rightarrow$ blocks, each in two forms}};
-\node[ebox, text width=40mm] (tci) at (-24mm,-94mm) {Cold block: fast interpreter\\{\scriptsize runs it and counts the runs; hot after 10\,000}};
-\node[ebox, text width=40mm] (wgen) at (24mm,-94mm) {Hot block:\\WebAssembly module\\{\scriptsize up to 8 blocks joined as a region; SSE float and SIMD inline}};
-\node[ebox] (mmu) at (0,-119mm) {Guest memory access\\{\scriptsize software TLB inline; a miss calls the slow path and returns}};
-\node[hbox] (jsc) at (0,-148mm) {WebKit WebAssembly compilers\\{\scriptsize baseline (BBQ) $\rightarrow$ optimizing (OMG) $\rightarrow$ ARM64 code}};
-\node[hbox] (core) at (0,-170mm) {iPad CPU cores\\{\scriptsize one Web Worker thread per guest core (up to 8)}};
-\draw[flow] (prog) -- node[lab, pos=0.42] {first run of each piece of code} (tcg);
-\draw[flow] (tcg.south) -- ++(0,-3.5mm) -| (tci.north);
-\draw[flow] (tcg.south) -- ++(0,-3.5mm) -| (wgen.north);
-\draw[flow] (tci.east) -- (wgen.west);
-\draw[flow] (tci.south) -- ++(0,-5mm) -| ($(mmu.north)+(-8mm,0)$);
-\draw[flow] (wgen.south) -- ++(0,-5mm) -| ($(mmu.north)+(8mm,0)$);
-\draw[flow] (wgen.east) -- ++(4mm,0) |- node[lab, pos=0.40, rotate=90] {\texttt{new WebAssembly.Module}} (jsc.east);
+% ------------------------------------------------------------ CPU
+\node[gbox, text width=110mm, align=center] (g) at (20mm,-27mm) {\textbf{Guest instructions at a program counter}\\x86-64 (Linux, your own images) or ARM64 (Android) machine code, in guest RAM};
+
+\node[qbox, text width=96mm] (look) at (20mm,-72mm) {\st{1\quad Block lookup}
+Per-core jump cache (4,096 entries, hashed by program counter), then a shared hash table. A block matches on
+program counter, CPU mode flags and code segment base. Found: run it in its tier (step 5).\\
+\own{Bootbox: the cache reads are plain loads; WebKit turns an atomic load into a locked read-modify-write.}};
+\node[ebox, text width=40mm] (keep) at (102mm,-72mm) {\st{\own{Cache upkeep}}
+At most 40,000 live modules; cold ones are dropped first. Each thread asks WebKit for a full collection once a second so dropped code is freed.};
+
+\node[qbox] (dec) at (-8mm,-104mm) {\st{2\quad Decoder (QEMU front end)}
+Guest instructions $\rightarrow$ TCG operations, one block at a time: straight-line code up to the next jump.\\
+\own{Bootbox: a short forward conditional jump stays inside the block; REP MOVS/STOS become one bulk-copy call;
+a block that touches a device is split once and stays split.}};
+\node[qbox, text width=52mm] (opt) at (88mm,-104mm) {\st{3\quad TCG optimizer}
+Constant folding, copy propagation, dead-code removal, register liveness.};
+
+\node[ebox, text width=50mm] (byte) at (-25mm,-143mm) {\st{\own{4a\quad Code generator: interpreter form}}
+Compact operations with operands packed in place.\\
+Fused forms run from one dispatch: compare+branch, constant+add, constant+store, load/add/store, the block head.};
+\node[ebox, text width=100mm] (wasm) at (62mm,-143mm) {\st{\own{4b\quad Code generator: a WebAssembly function body}}
+Kept as bytes; it becomes a module only when the block is hot.\\
+$\bullet$ guest registers live in WebAssembly locals; CPU state is read and written in memory only where needed\\
+$\bullet$ memory access: the software TLB compare is inline; a miss calls the slow path and returns into the compiled code\\
+$\bullet$ SSE/AVX float math $\rightarrow$ \texttt{f32}/\texttt{f64} operations with one NaN test on the result\\
+$\bullet$ SSE/AVX integer and vector operations $\rightarrow$ \texttt{v128} SIMD\\
+$\bullet$ everything else calls its C helper directly through the function table};
+
+\node[ebox, text width=50mm] (cold) at (-25mm,-179mm) {\st{\own{5\quad Tier 0: fast interpreter}}
+A small loop kept out of Asyncify so WebKit optimizes it fully. Runs form 4a and counts each block's runs per core.};
+\node[ebox, text width=44mm] (hot) at (36mm,-179mm) {\st{\own{Tier 1: one module per block}}
+After 10,000 runs, body 4b is passed to \texttt{new WebAssembly.Module} and entered from then on.};
+\node[ebox, text width=46mm] (reg) at (93mm,-179mm) {\st{\own{Tier 2: region}}
+Up to 8 hot blocks that follow one another go into one module. Jumps among them are WebAssembly branches; any member can be entered.};
+
+\node[ebox, text width=118mm] (exit) at (16mm,-210mm) {\st{\own{6\quad Leaving a block}}
+$\bullet$ direct jump: chained. A tail call into the next block's function, or a branch inside the region\\
+$\bullet$ indirect jump (a return, a call through a table): the jump-cache lookup of step 1 is emitted inline; a region
+also tries its predicted target first; only a miss calls the lookup helper\\
+$\bullet$ interrupt, exception, device access, block not translated yet: back to the engine's main loop (step 1)};
+
+\node[hbox, text width=52mm] (core) at (-10mm,-252mm) {\st{8\quad iPad CPU cores}
+One Web Worker thread per guest core (up to 8), all sharing one WebAssembly memory.};
+\node[hbox, text width=66mm] (jsc) at (84mm,-252mm) {\st{7\quad WebKit WebAssembly compilers}
+Baseline (BBQ) at once, optimizing (OMG) when the module stays hot $\rightarrow$ ARM64 machine code. Public API only: no JIT entitlement.};
+
+\draw[flow] (g) -- (look);
+\draw[flow] ($(look.south)+(-28mm,0)$) -- node[lab] {not found} (dec.north);
+\draw[flow] (dec) -- (opt);
+\draw[flow] (opt.south) -- ++(0,-7mm) -| (wasm.north);
+\draw[flow] (opt.south) -- ++(0,-7mm) -| (byte.north);
+\draw[flow] (byte) -- (cold);
+\draw[flow] ($(wasm.south)+(-26mm,0)$) -- (hot.north);
+\draw[flow] (cold) -- node[lab] {hot} (hot);
+\draw[flow] (hot) -- node[lab] {hotter} (reg);
+\draw[flow] (cold.south) -- (cold.south |- exit.north);
+\draw[flow] (hot.south) -- (hot.south |- exit.north);
+\draw[flow] ($(reg.south)+(-22mm,0)$) -- ($(reg.south |- exit.north)+(-22mm,0)$);
+\draw[side] (exit.west) -- ++(-10.5mm,0) |- node[lab, pos=0.3, rotate=90] {next block} (look.west);
+\draw[flow] ($(reg.south)+(12mm,0)$) -- node[lab, pos=0.3, fill=white, align=center] {module\\bytes} ($(jsc.north -| reg.south)+(12mm,0)$);
 \draw[flow] (jsc) -- (core);
-\node[lab] at (0,-159mm) {public WebKit API only: no JIT entitlement};
-% ---------------------------------------------------------------- GPU column (x = 138)
-\node[gbox] (app) at (138mm,-16mm) {Guest OpenGL program\\{\scriptsize glmark2, games, Android apps (OpenGL 2.1, GLES 2--3)}};
-\node[gbox] (mesa) at (138mm,-31mm) {Mesa OpenGL front end\\{\scriptsize unchanged}};
-\node[gbox] (drv) at (138mm,-47mm) {Bootbox GPU driver (Gallium)\\{\scriptsize shaders: NIR $\rightarrow$ GLSL ES 3.00, once each}};
-\node[mbox] (ring) at (138mm,-74mm) {Command ring + data heap\\{\scriptsize one PCI memory region the guest program maps itself: no kernel driver}};
-\node[ebox] (dev) at (138mm,-94mm) {Bootbox GPU device (in QEMU)\\{\scriptsize reads the commands straight from that memory}};
-\node[ebox] (rend) at (138mm,-117mm) {Renderer thread\\{\scriptsize Web Worker with an OffscreenCanvas: replays the commands as WebGL2 calls}};
-\node[hbox] (webgl) at (138mm,-148mm) {WebKit WebGL2 $\rightarrow$ Metal};
-\node[hbox] (gpu) at (138mm,-170mm) {iPad GPU};
-\draw[flow] (app) -- (mesa); \draw[flow] (mesa) -- (drv);
-\draw[flow] (drv) -- node[lab] {draw commands, vertices, textures} (ring);
-\draw[flow] (ring) -- (dev); \draw[flow] (dev) -- (rend);
-\draw[flow] (rend) -- node[lab] {WebGL2 calls} (webgl);
-\draw[flow] (webgl) -- (gpu);
-\draw[side] (rend.east) -- ++(5mm,0) |- (drv.east);
-\node[lab, rotate=90] at (169.2mm,-84mm) {``finished up to here'' marks};
-% ---------------------------------------------------------------- screen column (x = 72)
-\node[gbox, text width=38mm] (x) at (72mm,-22mm) {Guest desktop\\{\scriptsize Xorg or Android's compositor}};
-\node[mbox, text width=38mm] (ram) at (72mm,-94mm) {Guest RAM + engine state\\{\scriptsize one shared WebAssembly memory}};
-\node[hbox, text width=38mm] (page) at (72mm,-148mm) {App page: screen canvas\\{\scriptsize desktop pixels, GPU frames on top}};
-\node[hbox, text width=38mm] (screen) at (72mm,-170mm) {iPad screen};
-\draw[flow] (x) -- node[lab, pos=0.3] {desktop pixels (virtio-gpu)} (ram);
-\draw[flow] (ram) -- node[lab, pos=0.72] {read directly by the page} (page);
-\draw[flow] (rend.west) -- ++(-9mm,0) |- (page.east);
-\node[lab, align=center] at (106mm,-141mm) {finished frame\\+ window position};
+
+% ------------------------------------------------------------ screen (x = 160)
+\node[gbox, cbox, text width=38mm] (x) at (160mm,-27mm) {\textbf{Guest desktop}\\Xorg or Android's compositor};
+\node[mbox, cbox, text width=38mm] (ram) at (160mm,-143mm) {\textbf{Guest RAM + engine state}\\one shared WebAssembly memory};
+\node[hbox, cbox, text width=38mm] (page) at (160mm,-242mm) {\textbf{App page: screen canvas}\\desktop pixels, GPU frames on top};
+\node[hbox, cbox, text width=38mm] (screen) at (160mm,-264mm) {\textbf{iPad screen}};
+\draw[flow] (x) -- node[lab, pos=0.4] {desktop pixels (virtio-gpu)} (ram);
+\draw[flow] (ram) -- node[lab, pos=0.62] {read directly by the page} (page);
 \draw[flow] (page) -- (screen);
-\draw[side] (mmu.east) -| ($(ram.south)+(-10mm,0)$);
-\node[lab] at (62mm,-116.6mm) {loads and stores};
+\draw[side] (wasm.east) -- node[lab, pos=0.5, align=center] {loads,\\stores} (ram.west);
+
+% ------------------------------------------------------------ GPU (x = 224)
+\node[gbox, cbox, text width=54mm] (app) at (224mm,-13mm) {\textbf{Guest OpenGL program}\\glmark2, games, Android apps (OpenGL 2.1, GLES 2--3)};
+\node[gbox, cbox, text width=54mm, minimum height=7mm] (mesa) at (224mm,-27mm) {\textbf{Mesa OpenGL front end}, unchanged};
+\node[ebox, cbox, text width=54mm] (drv) at (224mm,-41mm) {\textbf{\own{Bootbox GPU driver (Gallium)}}\\shaders: NIR $\rightarrow$ GLSL ES 3.00, once each};
+\node[mbox, cbox, text width=54mm] (ring) at (224mm,-76mm) {\textbf{Command ring + data heap}\\one PCI memory region the guest program maps itself: no kernel driver};
+\node[ebox, cbox, text width=54mm] (dev) at (224mm,-110mm) {\textbf{\own{Bootbox GPU device (in QEMU)}}\\reads the commands straight from that memory};
+\node[ebox, cbox, text width=54mm] (rend) at (224mm,-150mm) {\textbf{\own{Renderer thread}}\\Web Worker with an OffscreenCanvas: replays the commands as WebGL2 calls};
+\node[hbox, cbox, text width=54mm] (webgl) at (224mm,-242mm) {\textbf{WebKit WebGL2 $\rightarrow$ Metal}};
+\node[hbox, cbox, text width=54mm] (gpu) at (224mm,-264mm) {\textbf{iPad GPU}};
+\draw[flow] (app) -- (mesa); \draw[flow] (mesa) -- (drv);
+\draw[flow] (drv) -- node[lab, pos=0.62] {draw commands, vertices, textures} (ring);
+\draw[flow] (ring) -- (dev); \draw[flow] (dev) -- (rend);
+\draw[flow] (rend) -- node[lab, pos=0.45] {WebGL2 calls} (webgl);
+\draw[flow] (webgl) -- (gpu);
+\draw[side] (rend.east) -- ++(4mm,0) |- node[lab, pos=0.25, rotate=90] {``finished up to here'' marks} (drv.east);
+\draw[flow] (rend.west) -- ++(-6mm,0) |- node[lab, pos=0.25, align=center] {finished frame\\+ window position} (page.east);
 \end{tikzpicture}
 \end{document}

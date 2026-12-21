@@ -98,9 +98,7 @@ described in [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
 
 ### The translator, step by step
 
-![From guest machine code to code the iPad runs](docs/diagrams/translator.png)
-
-QEMU 8.2 supplies the instruction decoder and the TCG optimizer (grey). Everything after them is
+The numbers are the ones in the CPU column of the diagram above. QEMU 8.2 supplies the instruction decoder and the TCG optimizer (grey). Everything after them is
 Bootbox's own (orange): the code generator, the three tiers, how blocks hand over to one another and
 how the cache is kept small.
 
@@ -122,8 +120,6 @@ how the cache is kept small.
 7. **WebKit** compiles each module to ARM64 code, first with its baseline compiler, then with its
    optimizing one. At most 40,000 modules are live; each engine thread asks for a full collection once
    a second so the code of dropped blocks is freed.
-
-Source: [docs/diagrams/translator.tex](docs/diagrams/translator.tex).
 
 ---
 
