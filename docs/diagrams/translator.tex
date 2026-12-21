@@ -1,0 +1,96 @@
+% How guest machine code becomes code the iPad runs. Build: pdflatex translator.tex; pdftoppm -r 90 -png -singlefile translator.pdf translator
+\documentclass[tikz,border=0pt]{standalone}
+\renewcommand{\familydefault}{\sfdefault}
+\usetikzlibrary{arrows.meta,positioning,calc}
+\definecolor{guest}{HTML}{E8F1FD}  \definecolor{guestl}{HTML}{2F6BDB}
+\definecolor{eng}{HTML}{FFF4DE}    \definecolor{engl}{HTML}{C8871A}
+\definecolor{host}{HTML}{E9F7EC}   \definecolor{hostl}{HTML}{2E8B4A}
+\definecolor{stock}{HTML}{F1F1F1}  \definecolor{stockl}{HTML}{6B6B6B}
+\begin{document}
+\hyphenpenalty=10000 \exhyphenpenalty=10000 \tolerance=10000 \emergencystretch=3em
+\newcommand{\own}[1]{\textcolor{engl!75!black}{#1}}
+\newcommand{\st}[1]{{\bfseries #1}\\[1pt]}
+\begin{tikzpicture}[scale=3, transform shape,
+  font=\scriptsize, >={Stealth[length=2.2mm]},
+  box/.style={draw=#1!80!black, fill=white, rounded corners=2pt, align=left, text width=74mm, inner sep=3pt, line width=0.5pt},
+  gbox/.style={box=guestl}, ebox/.style={box=engl}, hbox/.style={box=hostl},
+  qbox/.style={box=stockl, fill=stock},
+  lab/.style={font=\scriptsize\itshape, text=black!65, align=center, fill=eng, inner sep=1pt},
+  flow/.style={->, line width=0.7pt},
+  side/.style={->, line width=0.6pt, dashed, black!65},
+  num/.style={circle, draw=black!70, fill=white, inner sep=1pt, font=\bfseries\scriptsize, minimum size=4.6mm},
+]
+\fill[white] (-72mm,12mm) rectangle (134mm,-236mm);
+\clip (-72mm,12mm) rectangle (134mm,-236mm);
+\fill[guest, draw=guestl, rounded corners=5pt, line width=0.8pt] (-60mm,-4mm) rectangle (130mm,-22mm);
+\fill[eng,   draw=engl,   rounded corners=5pt, line width=0.8pt] (-60mm,-26mm) rectangle (130mm,-197mm);
+\fill[host,  draw=hostl,  rounded corners=5pt, line width=0.8pt] (-60mm,-201mm) rectangle (130mm,-232mm);
+\node[font=\bfseries\scriptsize, text=guestl!70!black, rotate=90] at (-64mm,-13mm) {GUEST};
+\node[font=\bfseries\scriptsize, text=engl!70!black, rotate=90] at (-64mm,-111mm) {BOOTBOX ENGINE (WebAssembly, one thread per guest core)};
+\node[font=\bfseries\scriptsize, text=hostl!70!black, rotate=90] at (-64mm,-216mm) {iPadOS};
+\node[font=\bfseries\small] at (35mm,6mm) {From guest machine code to code the iPad runs};
+\node[qbox, text width=31mm, align=center] at (-38mm,5mm) {QEMU 8.2, unchanged};
+\node[ebox, text width=31mm, align=center] at (108mm,5mm) {\own{Bootbox's own}};
+
+\node[gbox, text width=110mm, align=center] (g) at (20mm,-13mm) {\textbf{Guest instructions at a program counter}\\x86-64 (Linux, your own images) or ARM64 (Android) machine code, in guest RAM};
+
+\node[qbox, text width=96mm] (look) at (20mm,-42mm) {\st{1\quad Block lookup}
+Per-core jump cache (4,096 entries, hashed by program counter), then a shared hash table. A block matches on
+program counter, CPU mode flags and code segment base. Found: run it in its tier (step 5).\\
+\own{Bootbox: the cache reads are plain loads; WebKit turns an atomic load into a locked read-modify-write.}};
+\node[ebox, text width=40mm] (keep) at (102mm,-42mm) {\st{\own{Cache upkeep}}
+At most 40,000 live modules; cold ones are dropped first. Each thread asks WebKit for a full collection once a second so dropped code is freed.};
+
+\node[qbox] (dec) at (-8mm,-74mm) {\st{2\quad Decoder (QEMU front end)}
+Guest instructions $\rightarrow$ TCG operations, one block at a time: straight-line code up to the next jump.\\
+\own{Bootbox: a short forward conditional jump stays inside the block; REP MOVS/STOS become one bulk-copy call;
+a block that touches a device is split once and stays split.}};
+\node[qbox, text width=52mm] (opt) at (88mm,-74mm) {\st{3\quad TCG optimizer}
+Constant folding, copy propagation, dead-code removal, register liveness.};
+
+\node[ebox, text width=50mm] (byte) at (-25mm,-113mm) {\st{\own{4a\quad Code generator: interpreter form}}
+Compact operations with operands packed in place.\\
+Fused forms run from one dispatch: compare+branch, constant+add, constant+store, load/add/store, the block head.};
+\node[ebox, text width=100mm] (wasm) at (62mm,-113mm) {\st{\own{4b\quad Code generator: a WebAssembly function body}}
+Kept as bytes; it becomes a module only when the block is hot.\\
+$\bullet$ guest registers live in WebAssembly locals; CPU state is read and written in memory only where needed\\
+$\bullet$ memory access: the software TLB compare is inline; a miss calls the slow path and returns into the compiled code\\
+$\bullet$ SSE/AVX float math $\rightarrow$ \texttt{f32}/\texttt{f64} operations with one NaN test on the result\\
+$\bullet$ SSE/AVX integer and vector operations $\rightarrow$ \texttt{v128} SIMD\\
+$\bullet$ everything else calls its C helper directly through the function table};
+
+\node[ebox, text width=50mm] (cold) at (-25mm,-149mm) {\st{\own{5\quad Tier 0: fast interpreter}}
+A small loop kept out of Asyncify so WebKit optimizes it fully. Runs form 4a and counts each block's runs per core.};
+\node[ebox, text width=44mm] (hot) at (36mm,-149mm) {\st{\own{Tier 1: one module per block}}
+After 10,000 runs, body 4b is passed to \texttt{new WebAssembly.Module} and entered from then on.};
+\node[ebox, text width=46mm] (reg) at (93mm,-149mm) {\st{\own{Tier 2: region}}
+Up to 8 hot blocks that follow one another go into one module. Jumps among them are WebAssembly branches; any member can be entered.};
+
+\node[ebox, text width=118mm] (exit) at (16mm,-181mm) {\st{\own{6\quad Leaving a block}}
+$\bullet$ direct jump: chained. A tail call into the next block's function, or a branch inside the region\\
+$\bullet$ indirect jump (a return, a call through a table): the jump-cache lookup of step 1 is emitted inline; a region
+also tries its predicted target first; only a miss calls the lookup helper\\
+$\bullet$ interrupt, exception, device access, block not translated yet: back to the engine's main loop (step 1)};
+
+\node[hbox, text width=52mm] (core) at (-10mm,-216mm) {\st{8\quad iPad CPU cores}
+One Web Worker thread per guest core (up to 8), all sharing one WebAssembly memory.};
+\node[hbox, text width=66mm] (jsc) at (84mm,-216mm) {\st{7\quad WebKit WebAssembly compilers}
+Baseline (BBQ) at once, optimizing (OMG) when the module stays hot $\rightarrow$ ARM64 machine code. Public API only: no JIT entitlement.};
+
+\draw[flow] (g) -- (look);
+\draw[flow] ($(look.south)+(-28mm,0)$) -- node[lab] {not found} (dec.north);
+\draw[flow] (dec) -- (opt);
+\draw[flow] (opt.south) -- ++(0,-7mm) -| ($(wasm.north)+(0,0)$);
+\draw[flow] (opt.south) -- ++(0,-7mm) -| (byte.north);
+\draw[flow] (byte) -- (cold);
+\draw[flow] ($(wasm.south)+(-26mm,0)$) -- (hot.north);
+\draw[flow] (cold) -- node[lab] {hot} (hot);
+\draw[flow] (hot) -- node[lab] {hotter} (reg);
+\draw[flow] (cold.south) -- ($(cold.south)+(0,-17.5mm)$);
+\draw[flow] (hot.south) -- ($(hot.south)+(0,-18.5mm)$);
+\draw[flow] ($(reg.south)+(-22mm,0)$) -- ($(reg.south)+(-22mm,-16mm)$);
+\draw[side] (exit.west) -- ++(-10.5mm,0) |- node[lab, pos=0.3, rotate=90] {next block} (look.west);
+\draw[flow] ($(reg.south)+(12mm,0)$) -- node[lab, pos=0.42, fill=white, align=center] {module\\bytes} ($(reg.south)+(12mm,-50.5mm)$);
+\draw[flow] (jsc) -- (core);
+\end{tikzpicture}
+\end{document}

@@ -81,7 +81,8 @@ built for learning Linux, scripting, retro computing and experiments.
 
 ![How guest code and guest OpenGL reach the iPad's CPU and GPU](docs/diagrams/wiring.png)
 
-- **CPU (left).** QEMU translates each piece of guest code once. A block first runs in a fast
+- **CPU (left).** Each piece of guest code is translated once
+  ([step by step](#the-translator-step-by-step)). A block first runs in a fast
   interpreter that counts its runs; after 10,000 runs it becomes a small WebAssembly module (up to 8
   blocks joined as a region), which WebKit compiles to ARM64 code. Each guest core is one Web Worker
   thread.
@@ -94,6 +95,35 @@ built for learning Linux, scripting, retro computing and experiments.
 
 The diagram's source is [docs/diagrams/wiring.tex](docs/diagrams/wiring.tex) (TikZ); the GPU side is
 described in [docs/GPU_BRIDGE.md](docs/GPU_BRIDGE.md).
+
+### The translator, step by step
+
+![From guest machine code to code the iPad runs](docs/diagrams/translator.png)
+
+QEMU 8.2 supplies the instruction decoder and the TCG optimizer (grey). Everything after them is
+Bootbox's own (orange): the code generator, the three tiers, how blocks hand over to one another and
+how the cache is kept small.
+
+1. **Block lookup.** Each core looks the program counter up in its own 4,096-entry jump cache, then
+   in a shared hash table.
+2. **Decoder.** On a miss QEMU's front end turns guest instructions into TCG operations, one block at
+   a time. Bootbox keeps short forward conditional jumps inside the block and turns `rep movs`/`rep
+   stos` into one bulk-copy call.
+3. **Optimizer.** QEMU folds constants and removes dead code.
+4. **Code generator.** Every block is written in two forms: a compact one for the interpreter, with
+   common sequences fused into single operations, and a WebAssembly function body with guest registers
+   in locals, the memory-access check inline, SSE/AVX float math as `f32`/`f64` operations and vector
+   operations as `v128` SIMD.
+5. **Tiers.** A block starts in the fast interpreter, which counts its runs. After 10,000 runs its
+   WebAssembly body becomes a module; up to 8 hot blocks that follow one another are then compiled
+   together as a region.
+6. **Leaving a block.** Direct jumps are chained (a tail call, or a branch inside a region). Indirect
+   jumps look the target up in the jump cache in compiled code and call a helper only on a miss.
+7. **WebKit** compiles each module to ARM64 code, first with its baseline compiler, then with its
+   optimizing one. At most 40,000 modules are live; each engine thread asks for a full collection once
+   a second so the code of dropped blocks is freed.
+
+Source: [docs/diagrams/translator.tex](docs/diagrams/translator.tex).
 
 ---
 

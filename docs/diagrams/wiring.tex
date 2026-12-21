@@ -1,4 +1,4 @@
-% How a guest's CPU and GPU are wired to the iPad. Build: pdflatex wiring.tex; sips -s format png wiring.pdf --out wiring.png, then flatten onto white (GitHub dark mode)
+% How a guest's CPU and GPU are wired to the iPad. Build: pdflatex wiring.tex; pdftoppm -r 72 -png -singlefile wiring.pdf wiring
 \documentclass[tikz,border=0pt]{standalone}
 \renewcommand{\familydefault}{\sfdefault}
 \usetikzlibrary{arrows.meta,positioning,fit,backgrounds,calc}
@@ -36,10 +36,10 @@
 \node[ttl] at (138mm,-3mm) {GPU: how guest OpenGL is drawn};
 % ---------------------------------------------------------------- CPU column (x = 0)
 \node[gbox] (prog) at (0,-22mm) {Guest program\\{\scriptsize x86-64 (Linux) or ARM64 (Android) machine code}};
-\node[ebox] (tcg) at (0,-73mm) {QEMU translator (TCG)\\{\scriptsize guest code $\rightarrow$ blocks of TCG operations}};
+\node[ebox] (tcg) at (0,-73mm) {QEMU decoder + Bootbox code generator\\{\scriptsize guest code $\rightarrow$ blocks, each in two forms}};
 \node[ebox, text width=40mm] (tci) at (-24mm,-94mm) {Cold block: fast interpreter\\{\scriptsize runs it and counts the runs; hot after 10\,000}};
 \node[ebox, text width=40mm] (wgen) at (24mm,-94mm) {Hot block:\\WebAssembly module\\{\scriptsize up to 8 blocks joined as a region; SSE float and SIMD inline}};
-\node[ebox] (mmu) at (0,-119mm) {Guest memory access\\{\scriptsize software TLB inline; a miss goes back to the interpreter}};
+\node[ebox] (mmu) at (0,-119mm) {Guest memory access\\{\scriptsize software TLB inline; a miss calls the slow path and returns}};
 \node[hbox] (jsc) at (0,-148mm) {WebKit WebAssembly compilers\\{\scriptsize baseline (BBQ) $\rightarrow$ optimizing (OMG) $\rightarrow$ ARM64 code}};
 \node[hbox] (core) at (0,-170mm) {iPad CPU cores\\{\scriptsize one Web Worker thread per guest core (up to 8)}};
 \draw[flow] (prog) -- node[lab, pos=0.42] {first run of each piece of code} (tcg);
