@@ -3416,6 +3416,124 @@ static bool tcg_wasm_out_lookup_inline(TCGContext *s, const tcg_insn_unit *func)
     return true;
 }
 
+/*
+ * Bootbox: helper_lookup_tb_ptr's own fast path, in place, for any target of an indirect jump (the
+ * prediction above only knows one). A return or a call through a table of functions goes to many
+ * places, so those sites called the helper every time: glmark2 through the GPU bridge spent 20% of
+ * its vCPU there (JIT-dump profile, Dec 2026). The test is tb_lookup()'s: this vCPU's jump-cache
+ * entry for the pc holds a TB for that pc whose cs_base, flags and cflags are the ones
+ * cpu_get_tb_cpu_state()/curr_cflags() give now - cflags being this TB's own, which is why only a
+ * TB with plain cflags does it. Anything else calls the helper. (/bootbox-tune jcinl=0 = off.)
+ * Returns true with an open `if..else`: the caller emits the helper call and the `end`.
+ */
+extern int wasm_jc_inline;
+void bb_jc_params(int *shift, uint32_t *page_mask, uint32_t *addr_mask, int *array_off);
+static bool tcg_wasm_out_lookup_jc(TCGContext *s, const tcg_insn_unit *func)
+{
+    const WasmTbState *d = wasm32_tb_state;
+    const TranslationBlock *tb = s->gen_tb;
+    int shift, aoff;
+    uint32_t pmask, amask;
+
+    if ((const void *)func != (const void *)helper_lookup_tb_ptr || !wasm_jc_inline || !d || !tb ||
+        !(tb->cflags & CF_PCREL) || (tb->cflags & ~(CF_PCREL | CF_PARALLEL | CF_CLUSTER_MASK)) ||
+        (tb->flags & d->need_set) != d->need_set || (tb->flags & d->need_clr)) {
+        return false;
+    }
+    bb_jc_params(&shift, &pmask, &amask, &aoff);
+    env_cached = false;
+    /* TMP64_0 = pc; TMP64_1 = pc ^ (pc >> shift) */
+    bb_out_env_i32(s, d->pc_off, true);
+    tcg_wasm_out_op_local_tee(s, TMP64_0_IDX);
+    tcg_wasm_out_op_local_get(s, TMP64_0_IDX);
+    tcg_wasm_out_op_i64_const(s, shift);
+    tcg_wasm_out_op_i64_shr_u(s);
+    tcg_wasm_out_op_i64_xor(s);
+    tcg_wasm_out_op_local_set(s, TMP64_1_IDX);
+    /* TMP32_0 = &jc->array[hash] */
+    bb_out_env_i32(s, d->jc_off, false);
+    tcg_wasm_out_op_local_get(s, TMP64_1_IDX);
+    tcg_wasm_out_op_i64_const(s, shift);
+    tcg_wasm_out_op_i64_shr_u(s);
+    tcg_wasm_out_op_i64_const(s, pmask);
+    tcg_wasm_out_op_i64_and(s);
+    tcg_wasm_out_op_local_get(s, TMP64_1_IDX);
+    tcg_wasm_out_op_i64_const(s, amask);
+    tcg_wasm_out_op_i64_and(s);
+    tcg_wasm_out_op_i64_or(s);
+    tcg_wasm_out_op_i32_wrap_i64(s);
+    tcg_wasm_out_op_i32_const(s, 4);
+    tcg_wasm_out_op_i32_shl(s);
+    tcg_wasm_out_op_i32_add(s);
+    tcg_wasm_out_op_local_tee(s, TMP32_LOCAL_0_IDX);
+    /* entry.pc == pc */
+    tcg_wasm_out_op_i64_load(s, 0, aoff + 8);
+    tcg_wasm_out_op_local_get(s, TMP64_0_IDX);
+    tcg_wasm_out_op_i64_eq(s);
+    /* TMP32_0 = entry.tb, not NULL (a NULL only reads low memory below; the result is discarded) */
+    tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+    tcg_wasm_out_op_i32_load(s, 0, aoff);
+    tcg_wasm_out_op_local_tee(s, TMP32_LOCAL_0_IDX);
+    tcg_wasm_out_op_i32_const(s, 0);
+    tcg_wasm_out_op_i32_ne(s);
+    tcg_wasm_out_op_i32_and(s);
+    /* tb->cflags == this TB's (an invalidated TB has CF_INVALID set) */
+    tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+    tcg_wasm_out_op_i32_load(s, 0, offsetof(TranslationBlock, cflags));
+    tcg_wasm_out_op_i32_const(s, (int32_t)tb->cflags);
+    tcg_wasm_out_op_i32_eq(s);
+    tcg_wasm_out_op_i32_and(s);
+    /* tb->flags == the flags cpu_get_tb_cpu_state() would compute */
+    tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+    tcg_wasm_out_op_i32_load(s, 0, offsetof(TranslationBlock, flags));
+    for (int i = 0; i < d->nterm; i++) {
+        bb_out_env_i32(s, d->term[i].off, false);
+        if (d->term[i].mask != 0xffffffffu) {
+            tcg_wasm_out_op_i32_const(s, (int32_t)d->term[i].mask);
+            tcg_wasm_out_op_i32_and(s);
+        }
+        if (d->term[i].shift) {
+            tcg_wasm_out_op_i32_const(s, d->term[i].shift);
+            tcg_wasm_out_op_i32_shl(s);
+        }
+        if (i) {
+            tcg_wasm_out_op_i32_or(s);
+        }
+    }
+    tcg_wasm_out_op_i32_eq(s);
+    tcg_wasm_out_op_i32_and(s);
+    /* tb->cs_base == the cs_base it would compute */
+    tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+    tcg_wasm_out_op_i64_load(s, 0, offsetof(TranslationBlock, cs_base));
+    if (d->cs_off >= 0) {
+        bb_out_env_i32(s, d->cs_off, true);
+        if (d->cs_mask != ~(uint64_t)0) {
+            tcg_wasm_out_op_i64_const(s, (int64_t)d->cs_mask);
+            tcg_wasm_out_op_i64_and(s);
+        }
+        if (d->cs2_off >= 0) {
+            bb_out_env_i32(s, d->cs2_off, false);
+            tcg_wasm_out_op_i64_extend_i32_u(s);
+            tcg_wasm_out_op_i64_const(s, d->cs2_shift);
+            tcg_wasm_out_op_i64_shl(s);
+            tcg_wasm_out_op_i64_or(s);
+        }
+        tcg_wasm_out_op_i64_eq(s);
+    } else {
+        tcg_wasm_out_op_i64_eqz(s);
+    }
+    tcg_wasm_out_op_i32_and(s);
+
+    tcg_wasm_out_op_if_noret(s);
+    tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+    tcg_wasm_out_op_i32_load(s, 0, offsetof(TranslationBlock, tc.ptr));
+    tcg_wasm_out_op_i64_extend_i32_s(s);
+    tcg_wasm_out_op_global_set_r(s, TCG_REG_R0);
+    tcg_wasm_out_op_else(s);
+    env_cached = false;
+    return true;
+}
+
 static void tcg_wasm_out_call(TCGContext *s, const tcg_insn_unit *func,
                          const TCGHelperInfo *info)
 {
@@ -3443,13 +3561,16 @@ static void tcg_wasm_out_call(TCGContext *s, const tcg_insn_unit *func,
      * the resume block, unwinding flag and register spill that a resumable call needs.
      */
     if (wasm_reg_locals && (info->flags & TCG_CALL_NO_SIDE_EFFECTS)) {
-        if (tcg_wasm_out_lookup_inline(s, func)) {
-            gen_func_wrapper_code(s, func, info, func_idx);
-            tcg_wasm_out_op_end(s);
-            env_cached = false;
-            return;
-        }
+        bool pred = tcg_wasm_out_lookup_inline(s, func);
+        bool jc = tcg_wasm_out_lookup_jc(s, func);
         gen_func_wrapper_code(s, func, info, func_idx);
+        if (jc) {
+            tcg_wasm_out_op_end(s);
+        }
+        if (pred) {
+            tcg_wasm_out_op_end(s);
+        }
+        env_cached = false;
         return;
     }
 

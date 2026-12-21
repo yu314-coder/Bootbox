@@ -256,6 +256,19 @@ QEMU_BUILD_BUG_ON(offsetof(CPUJumpCache, array[0].pc) - offsetof(CPUJumpCache, a
 QEMU_BUILD_BUG_ON(sizeof(((CPUJumpCache *)0)->array[0].tb) != 4);
 #endif
 
+#if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
+/* Bootbox: tb_jmp_cache_hash_func() and the jump cache's layout, for compiled code that does the
+ * lookup in place (tcg_wasm_out_lookup_jc) */
+void bb_jc_params(int *shift, uint32_t *page_mask, uint32_t *addr_mask, int *array_off);
+void bb_jc_params(int *shift, uint32_t *page_mask, uint32_t *addr_mask, int *array_off)
+{
+    *shift = TARGET_PAGE_BITS - TB_JMP_PAGE_BITS;
+    *page_mask = TB_JMP_PAGE_MASK;
+    *addr_mask = TB_JMP_ADDR_MASK;
+    *array_off = offsetof(CPUJumpCache, array);
+}
+#endif
+
 /* Might cause an exception, so have a longjmp destination ready */
 static inline TranslationBlock *tb_lookup(CPUState *cpu, vaddr pc,
                                           uint64_t cs_base, uint32_t flags,

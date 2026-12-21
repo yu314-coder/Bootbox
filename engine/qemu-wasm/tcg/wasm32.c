@@ -197,6 +197,7 @@ int wasm_region_ind = 2;       /* indreg: indirect jumps in regions (0 off, 1 co
                                 * 2 also answer the lookup in place; 3 as 2 but indirect targets never join
                                 * a region on their own; 4 as 2 but they only take leftover slots) */
 const WasmTbState *wasm32_tb_state;
+int wasm_jc_inline = 1;        /* jcinl: indirect jumps look their target up in the jump cache in place */
 struct bb_ind_site bb_ind_tab[BB_IND_TAB];
 __thread uint64_t bb_last_lookup_pc;
 #define BB_IND_RECORD(site_, target_) do { \
@@ -2731,6 +2732,8 @@ void bootbox_tune_init(void)
                 wasm_chain_budget = v;
             } else if (!strcmp(key, "softsvc") && v >= 0 && v <= 1) {
                 bb_soft_svc = v;
+            } else if (!strcmp(key, "jcinl")) {
+                wasm_jc_inline = v != 0;
             } else if (!strcmp(key, "indreg") && v >= 0 && v <= 4) {
                 wasm_region_ind = v;
             } else if (!strcmp(key, "regloc")) {
