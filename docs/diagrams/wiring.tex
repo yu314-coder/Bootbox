@@ -75,7 +75,7 @@
 \draw[flow] (x) -- node[lab, pos=0.3] {desktop pixels (virtio-gpu)} (ram);
 \draw[flow] (ram) -- node[lab, pos=0.72] {read directly by the page} (page);
 \draw[flow] (rend.west) -- ++(-9mm,0) |- (page.east);
-\node[lab, align=center] at (101mm,-141mm) {finished frame\\+ window position};
+\node[lab, align=center] at (106mm,-141mm) {finished frame\\+ window position};
 \draw[flow] (page) -- (screen);
 \draw[side] (mmu.east) -| ($(ram.south)+(-10mm,0)$);
 \node[lab] at (62mm,-116.6mm) {loads and stores};

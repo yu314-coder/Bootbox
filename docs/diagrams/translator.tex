@@ -90,7 +90,7 @@ Baseline (BBQ) at once, optimizing (OMG) when the module stays hot $\rightarrow$
 \draw[flow] (hot.south) -- ($(hot.south)+(0,-18.5mm)$);
 \draw[flow] ($(reg.south)+(-22mm,0)$) -- ($(reg.south)+(-22mm,-16mm)$);
 \draw[side] (exit.west) -- ++(-10.5mm,0) |- node[lab, pos=0.3, rotate=90] {next block} (look.west);
-\draw[flow] ($(reg.south)+(12mm,0)$) -- node[lab, pos=0.42, fill=white, align=center] {module\\bytes} ($(reg.south)+(12mm,-50.5mm)$);
+\draw[flow] ($(reg.south)+(12mm,0)$) -- node[lab, pos=0.42, fill=white, align=center] {module\\bytes} ($(jsc.north -| reg.south)+(12mm,0)$);
 \draw[flow] (jsc) -- (core);
 \end{tikzpicture}
 \end{document}
