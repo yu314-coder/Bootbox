@@ -102,7 +102,7 @@ The numbers are the ones in the CPU column of the diagram above. QEMU 8.2 suppli
 Bootbox's own (orange): the code generator, the three tiers, how blocks hand over to one another and
 how the cache is kept small.
 
-1. **Block lookup.** Each core looks the program counter up in its own 4,096-entry jump cache, then
+1. **Block lookup.** Each core looks the program counter up in its own 16,384-entry jump cache, then
    in a shared hash table.
 2. **Decoder.** On a miss QEMU's front end turns guest instructions into TCG operations, one block at
    a time. Bootbox keeps short forward conditional jumps inside the block and turns `rep movs`/`rep
@@ -110,13 +110,15 @@ how the cache is kept small.
 3. **Optimizer.** QEMU folds constants and removes dead code.
 4. **Code generator.** Every block is written in two forms: a compact one for the interpreter, with
    common sequences fused into single operations, and a WebAssembly function body with guest registers
-   in locals, the memory-access check inline, SSE/AVX float math as `f32`/`f64` operations and vector
-   operations as `v128` SIMD.
+   in locals, the memory-access check inline (on a miss the interpreter does that access and the rest
+   of the block), SSE/AVX float math as `f32`/`f64` operations and vector operations as `v128` SIMD.
 5. **Tiers.** A block starts in the fast interpreter, which counts its runs. After 10,000 runs its
    WebAssembly body becomes a module; up to 8 hot blocks that follow one another are then compiled
    together as a region.
-6. **Leaving a block.** Direct jumps are chained (a tail call, or a branch inside a region). Indirect
-   jumps look the target up in the jump cache in compiled code and call a helper only on a miss.
+6. **Leaving a block.** Direct jumps are chained: on the iPad an ordinary call into the next block, at
+   most 32 in a row before the engine's main loop takes over (in a desktop browser a tail call), or a
+   branch inside a region. Indirect jumps look the target up in the jump cache in compiled code and call
+   a helper only on a miss.
 7. **WebKit** compiles each module to ARM64 code, first with its baseline compiler, then with its
    optimizing one. At most 40,000 modules are live; each engine thread asks for a full collection once
    a second so the code of dropped blocks is freed.
@@ -344,8 +346,10 @@ than the WebAssembly layer. What made the difference, build by build:
   CPU-Z single-thread about +10% ([note 12](#engineering-notes-the-fun-bugs)).
 - **Android on the fast interpreter** (1.1). Android was the one guest still on the classic loop;
   with the fast one and the lock-free guest clock, apps open about twice as fast.
-- **A memory miss no longer leaves compiled code, and hot blocks are compiled together as regions**
-  (1.1, build 37): CPU-Z 12.8 → 15.6 under WebKit, Android CoreMark +27%.
+- **Lighter memory accesses, and hot blocks compiled together as regions** (1.1, build 37). An access
+  that misses the fast address lookup hands the rest of its block to the interpreter, so the common
+  path in compiled code carries no resume bookkeeping. CPU-Z 12.8 → 15.6 under WebKit, Android
+  CoreMark +27%.
 - **No more drop to a tenth of the speed after about 12 minutes** (1.1, build 41). WebKit keeps
   compiled code in a 512 MB pool and frees the code of dropped blocks only on a full collection,
   which a busy guest never triggered. Every engine thread now asks for one once a second; the pool
@@ -756,7 +760,7 @@ pure SSE helpers as not touching guest registers (`TCG_CALL_NO_RWG`) removed tha
 `comiss`/`comisd` helpers wrote the flags directly, so they now return them instead. With the SIMD
 inlining, CPU-Z single-thread rose about 10%; three test suites (float math, every inlined SIMD op with every shuffle
 immediate and rounding mode, string copies with mid-copy faults) stay bit-identical to native
-QEMU and to real x86.
+QEMU and to an x86 container in Docker.
 
 ---
 

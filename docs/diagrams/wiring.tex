@@ -42,7 +42,7 @@
 \node[gbox, text width=110mm, align=center] (g) at (20mm,-27mm) {\textbf{Guest instructions at a program counter}\\x86-64 (Linux, your own images) or ARM64 (Android) machine code, in guest RAM};
 
 \node[qbox, text width=96mm] (look) at (20mm,-72mm) {\st{1\quad Block lookup}
-Per-core jump cache (4,096 entries, hashed by program counter), then a shared hash table. A block matches on
+Per-core jump cache (16,384 entries, hashed by program counter), then a shared hash table. A block matches on
 program counter, CPU mode flags and code segment base. Found: run it in its tier (step 5).\\
 \own{Bootbox: the cache reads are plain loads; WebKit turns an atomic load into a locked read-modify-write.}};
 \node[ebox, text width=40mm] (keep) at (102mm,-72mm) {\st{\own{Cache upkeep}}
@@ -61,7 +61,7 @@ Fused forms run from one dispatch: compare+branch, constant+add, constant+store,
 \node[ebox, text width=100mm] (wasm) at (62mm,-143mm) {\st{\own{4b\quad Code generator: a WebAssembly function body}}
 Kept as bytes; it becomes a module only when the block is hot.\\
 $\bullet$ guest registers live in WebAssembly locals; CPU state is read and written in memory only where needed\\
-$\bullet$ memory access: the software TLB compare is inline; a miss calls the slow path and returns into the compiled code\\
+$\bullet$ memory access: the software TLB compare is inline; on a miss the interpreter does the access and the rest of the block\\
 $\bullet$ SSE/AVX float math $\rightarrow$ \texttt{f32}/\texttt{f64} operations with one NaN test on the result\\
 $\bullet$ SSE/AVX integer and vector operations $\rightarrow$ \texttt{v128} SIMD\\
 $\bullet$ everything else calls its C helper directly through the function table};
@@ -74,7 +74,7 @@ After 10,000 runs, body 4b is passed to \texttt{new WebAssembly.Module} and ente
 Up to 8 hot blocks that follow one another go into one module. Jumps among them are WebAssembly branches; any member can be entered.};
 
 \node[ebox, text width=118mm] (exit) at (16mm,-210mm) {\st{\own{6\quad Leaving a block}}
-$\bullet$ direct jump: chained. A tail call into the next block's function, or a branch inside the region\\
+$\bullet$ direct jump: chained. A call into the next block (at most 32 in a row), or a branch inside the region\\
 $\bullet$ indirect jump (a return, a call through a table): the jump-cache lookup of step 1 is emitted inline; a region
 also tries its predicted target first; only a miss calls the lookup helper\\
 $\bullet$ interrupt, exception, device access, block not translated yet: back to the engine's main loop (step 1)};
