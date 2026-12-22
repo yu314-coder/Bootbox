@@ -543,11 +543,15 @@ static __attribute__((noinline)) bool tb_hot_in_sum(void *tb_ptr)
     return sum >= wasm_instantiate_num;
 }
 
-/* Bootbox module sharing: post a TB's module only if another vCPU has run the TB too (most compiled
- * blocks run on one vCPU; broadcasting all of them made every worker deserialize thousands of unused
- * modules) */
+/* Bootbox module sharing: is a TB's module worth posting? shareall=1: always, the guest moves its threads
+ * around and another vCPU usually needs the block later. shareall=0: only if another vCPU has run the TB
+ * already (receivers take in fewer modules, but blocks that move later are compiled again). */
+extern int bb_share_all;
 static inline bool tb_run_elsewhere(void *tb_ptr)
 {
+    if (bb_share_all) {
+        return all_cores_num > 1;       /* one vCPU: nobody to send it to */
+    }
     const int32_t *cv = (const int32_t *)((uint8_t *)tb_ptr + 4 + 4 + all_cores_num * 4 + 4);
     for (int i = 0; i < all_cores_num; i++) {
         if (i != cur_core_num && qatomic_read(&cv[i]) != 0) {
@@ -578,6 +582,18 @@ static inline bool tb_wants_tci(int32_t cnt, void *tb_ptr)
 uint32_t bb_share_id;                /* page-unique BroadcastChannel name (shared memory) */
 int bb_share_on;                     /* /bootbox-tune share=1 */
 uint32_t bb_share_posted;            /* modules posted by all threads */
+/*
+ * What a vCPU does with the modules it is sent. They were kept for 3 s, but another vCPU typically
+ * needs a block 20 s after the first one compiled it (the guest moves its threads around): most
+ * modules expired unused, every vCPU compiled the block again and ran it in the browser's baseline
+ * tier again although an optimized version existed.
+ */
+int bb_share_ttl = 600;              /* /bootbox-tune sharettl=S: keep a received module S seconds */
+int bb_share_max = 6000;             /* sharemax=N: and at most N of them per vCPU */
+int bb_share_all = 1;                /* shareall=1: post blocks no other vCPU has run yet, too */
+int bb_share_early = 500;            /* shareearly=N: enter a received module after N local runs
+                                      * (nothing left to compile), 0 = after the full count */
+uint32_t *bb_tb_flush_gen_ptr(void); /* accel/tcg/translate-all.c */
 static __thread uint32_t bb_share_seen;
 static __thread double bb_share_last_yield;
 double bb_clock_ms(void);
@@ -661,21 +677,44 @@ EM_JS(double, bb_clock_ms, (), {
         return Module.__bbOrigin + p.now();
 });
 
-EM_JS(void, init_wasm32_js, (int tb_ptr_ptr, int cur_core_num, int to_remove_instance_ptr, int to_remove_instance_idx_ptr, int instance_garbage_collected_ptr, uint32_t share_id, int share_on), {
+EM_JS(void, init_wasm32_js, (int tb_ptr_ptr, int cur_core_num, int to_remove_instance_ptr, int to_remove_instance_idx_ptr, int instance_garbage_collected_ptr, uint32_t share_id, int share_on,
+        int share_ttl, int share_max, int share_bump, uint32_t gen_ptr, int counter_off, int export_off), {
         if (share_on && typeof BroadcastChannel === "function") {
             try {
-                const s = Module.__bbShare = { mods: new Map(), bc: new BroadcastChannel("bbtb-" + share_id), used: 0, recv: 0, posted: 0, yields: 0, yieldMs: 0 };
+                const s = Module.__bbShare = { mods: new Map(), bc: new BroadcastChannel("bbtb-" + share_id), gen: -1, used: 0, recv: 0, posted: 0, yields: 0, yieldMs: 0 };
                 s.bc.onmessage = (e) => {
                     const d = e.data;
                     if (!d || !d.m) {
                         return;      /* Chrome cannot send Modules over BroadcastChannel */
                     }
-                    s.mods.set(d.k, d);
                     s.recv++;
-                    /* bounded: 1000 entries, none older than 3 s (each pins compiled code) */
-                    const old = Date.now() - 3000;
-                    for (const [k, v] of s.mods) {
-                        if (s.mods.size <= 1000 && v.t >= old) {
+                    const v = new DataView(HEAP8.buffer);
+                    const tb = d.k % 4294967296;
+                    const gen = v.getUint32(gen_ptr >>> 0, true);
+                    if (gen !== s.gen) {
+                        s.gen = gen;            /* the code buffer was flushed: old blocks are gone */
+                        s.mods.clear();
+                    }
+                    if ((d.k - tb) / 4294967296 !== gen) {
+                        return;
+                    }
+                    /* compiled here already: only a region is of use (it replaces the single block) */
+                    const slot = v.getUint32(tb + export_off, true);
+                    if (slot && v.getUint32(slot, true) === tb && !d.mt) {
+                        return;
+                    }
+                    s.mods.set(d.k, d);
+                    /* this vCPU's run count of the block: close to the end, there is nothing to compile */
+                    if (share_bump > 0) {
+                        const c = v.getInt32(tb + counter_off, true);
+                        if (c >= 0 && c < share_bump) {
+                            v.setInt32(tb + counter_off, share_bump, true);
+                        }
+                    }
+                    /* bounded: each entry pins compiled code */
+                    const old = Date.now() - share_ttl * 1000;
+                    for (const [k, e] of s.mods) {
+                        if (s.mods.size <= share_max && e.t >= old) {
                             break;
                         }
                         s.mods.delete(k);
@@ -734,7 +773,9 @@ void init_wasm32()
         }
         bootbox_tune_init();
         init_wasm32_js((int)&ctx.tb_ptr, cur_core_num, (int)to_remove_instance, (int)&to_remove_instance_idx, (int)&instance_garbage_collected_local,
-                       qatomic_read(&bb_share_id), bb_share_on);
+                       qatomic_read(&bb_share_id), bb_share_on, bb_share_ttl, bb_share_max,
+                       bb_share_early > 0 ? MAX(wasm_instantiate_num - bb_share_early, 0) : 0,
+                       (uint32_t)(uintptr_t)bb_tb_flush_gen_ptr(), counter_vec_off, export_vec_off);
         initdone = true;
     }
 }
@@ -2754,6 +2795,14 @@ void bootbox_tune_init(void)
                 bb_split_enabled = v != 0;
             } else if (!strcmp(key, "share")) {
                 bb_share_on = v != 0;
+            } else if (!strcmp(key, "sharettl") && v >= 1 && v <= 3600) {
+                bb_share_ttl = v;
+            } else if (!strcmp(key, "sharemax") && v >= 100 && v <= 40000) {
+                bb_share_max = v;
+            } else if (!strcmp(key, "shareall")) {
+                bb_share_all = v != 0;
+            } else if (!strcmp(key, "shareearly") && v >= 0) {
+                bb_share_early = v;
             } else if (!strcmp(key, "hammock")) {
                 bb_hammock = v != 0;
             } else if (!strcmp(key, "hmmax") && v >= 1 && v <= 127) {

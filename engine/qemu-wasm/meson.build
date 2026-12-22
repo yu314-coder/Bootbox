@@ -633,6 +633,11 @@ elif targetos == 'openbsd'
   endif
 endif
 
+# Emscripten (Bootbox): every sleep goes through __wrap_emscripten_futex_wait (util/qemu-thread-posix.c)
+if cc.get_define('__EMSCRIPTEN__') != ''
+  emulator_link_args += ['-Wl,--wrap=emscripten_futex_wait']
+endif
+
 # Target-specific configuration of accelerators
 accelerators = []
 if get_option('kvm').allowed() and targetos == 'linux'

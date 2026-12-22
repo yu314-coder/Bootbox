@@ -63,6 +63,8 @@
   // Read progress, for the "loading…" status while a guest boots: the furthest byte read of each
   // lazy file (a RAM snapshot is read front to back) and the total fetched.
   const stats = { files: [], fetched: 0 };
+  const GC_EVERY = 32 << 20;
+  let gcAt = 0;
   function progress() {
     const snap = stats.files.find((f) => /vm\.state$/.test(f.name));
     return { snapshot: snap ? { read: snap.top, size: snap.size } : null, fetched: stats.fetched };
@@ -85,6 +87,10 @@
       if (s >= packEnd) return new Uint8Array(CHUNK);   // grown past the pack (never written): zeros
       c = syncRange(url, base + s, base + e);
       stats.fetched += c.length;
+      // Every chunk leaves its response text and an evicted chunk behind, and this page's collector is in
+      // no hurry (it counts the guest's memory as its own): reading Android's 1.3 GB snapshot peaked at
+      // 6 GB. __bbGcNow (engine/gcpatch.py) collects at once.
+      if (stats.fetched - gcAt >= GC_EVERY) { gcAt = stats.fetched; if (self.__bbGcNow) self.__bbGcNow(); }
       cache.set(ci, c);
       if (cache.size > keep) cache.delete(cache.keys().next().value);
       return c;

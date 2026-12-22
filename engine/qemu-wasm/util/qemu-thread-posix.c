@@ -64,6 +64,53 @@ static void compute_abs_deadline(struct timespec *ts, int ms)
     }
 }
 
+#ifdef EMSCRIPTEN
+#include <emscripten.h>
+#include <emscripten/threading.h>
+#include <errno.h>
+/*
+ * Bootbox: no thread sleeps for good. WebKit's garbage collection of one thread's objects can be left
+ * half done when that thread goes to sleep in Atomics.wait, and the marking helpers, which all threads
+ * of the page share, then stay with it. Another thread that asks for a collection and has to wait for
+ * it (engine/gcpatch.py) never gets a helper: if the sleeper waits for that thread, for a lock, for a
+ * file read or for guest progress, both sleep for ever and the guest is frozen. So every sleep is cut
+ * into slices, and after each one the thread allocates a little: that is where WebKit lets a pending
+ * collection go on.
+ *
+ * The linker sends every call of emscripten_futex_wait here (--wrap, meson.build): the locks, condition
+ * variables and semaphores of the C library, and its calls into the page's thread, all sleep in it.
+ */
+#define BB_WAIT_SLICE_MS 100.0
+
+int __real_emscripten_futex_wait(volatile void *addr, uint32_t val, double ms);
+int __wrap_emscripten_futex_wait(volatile void *addr, uint32_t val, double ms);
+
+EM_JS(void, bb_gc_poll, (), {
+        var a;
+        for (var i = 0; i < 8; i++) {
+            a = new Array(4000).fill(i);        /* large enough for the allocator's slow path */
+        }
+        globalThis.__bbGcPoll = a.length;
+});
+
+int __wrap_emscripten_futex_wait(volatile void *addr, uint32_t val, double ms)
+{
+    /* the page's own thread never sleeps: Emscripten busy-waits there, serving other threads' calls */
+    if (emscripten_is_main_browser_thread()) {
+        return __real_emscripten_futex_wait(addr, val, ms);
+    }
+    while (!(ms <= BB_WAIT_SLICE_MS)) {
+        int r = __real_emscripten_futex_wait(addr, val, BB_WAIT_SLICE_MS);
+        if (r != -ETIMEDOUT) {
+            return r;
+        }
+        bb_gc_poll();
+        ms -= BB_WAIT_SLICE_MS;                 /* INFINITY stays INFINITY */
+    }
+    return __real_emscripten_futex_wait(addr, val, ms);
+}
+#endif
+
 void qemu_mutex_init(QemuMutex *mutex)
 {
     int err;

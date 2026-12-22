@@ -332,10 +332,11 @@
 
     const Module = self.Module;
     Module.pty = slave;
-    // The engine glue asks WebKit for a full collection once a second in every thread (engine/gcpatch.py):
-    // without it the code of evicted guest blocks is never freed and the guest falls to a tenth of its
-    // speed after ~12 minutes of new code. It is only proven with share=1 (vCPU threads that return to the
-    // event loop); with sharing off it froze the guest on the Mac, so every other case loads out.js?nogc=1.
+    // The engine glue asks WebKit for a full collection every second in every thread, and on this page
+    // while it reads the disk image (engine/gcpatch.py). Without it the code of evicted guest blocks is
+    // never freed and the guest falls to a tenth of its speed after ~12 minutes of new code. It is only
+    // proven with share=1 (vCPU threads that return to the event loop), so every other case loads
+    // out.js?nogc=1.
     const engineQuery = (opts.tune && opts.tune.share && !opts.tune.nogc) ? "" : "?nogc=1";
     Module.mainScriptUrlOrBlob = new URL(engineModuleBase + "out.js" + engineQuery, location.href).href;
     // Diagnostics so a hang/crash is VISIBLE: Emscripten data-load status, QEMU stderr, and abort.

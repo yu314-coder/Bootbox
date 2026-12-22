@@ -218,6 +218,12 @@ uint32_t bb_tb_flush_gen(void)
     return qatomic_read(&tb_ctx.tb_flush_count);
 }
 
+/* the same, for the page side of a vCPU thread (tcg/wasm32.c reads it from JavaScript) */
+uint32_t *bb_tb_flush_gen_ptr(void)
+{
+    return (uint32_t *)&tb_ctx.tb_flush_count;
+}
+
 int bb_split_hint(tb_page_addr_t a)
 {
     unsigned i = bb_split_slot((uint32_t)a);

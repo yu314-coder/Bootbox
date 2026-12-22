@@ -16,7 +16,7 @@
 </p>
 
 <p align="center">
-  <a href="https://apps.apple.com/app/id6782149582"><img src="https://img.shields.io/badge/App%20Store-v1.0-0D96F6?logo=appstore&logoColor=white" alt="App Store v1.0"></a>
+  <a href="https://apps.apple.com/app/id6782149582"><img src="https://img.shields.io/badge/App%20Store-v1.2-0D96F6?logo=appstore&logoColor=white" alt="App Store v1.2"></a>
   <img src="https://img.shields.io/badge/platform-iPadOS%2016+-blue" alt="iPadOS 16+">
   <img src="https://img.shields.io/badge/platform-iOS%2016+-blue" alt="iOS 16+">
   <img src="https://img.shields.io/badge/Swift-5-orange" alt="Swift 5">
@@ -35,7 +35,7 @@
 </p>
 
 <p align="center">
-  <a href="#whats-new-in-11">What's new</a> ·
+  <a href="#whats-new-in-13">What's new</a> ·
   <a href="#what-it-boots">What it boots</a> ·
   <a href="#performance">Performance</a> ·
   <a href="#feature-highlights">Features</a> ·
@@ -125,9 +125,19 @@ how the cache is kept small.
 
 ---
 
-## What's new in 1.2
+## What's new in 1.3
 
-1.2 is in TestFlight and waiting for App Store review; the App Store has 1.1.
+1.3 is in TestFlight; the App Store has 1.2.
+
+- **No more freezes during a memory clean-up:** a guest, Android most of all, could stop for good after
+  some minutes of use. A thread that fell asleep in the middle of WebKit's garbage collection kept the
+  collector's helpers, and a thread asking for a collection waited for them for ever. Every sleep in the
+  engine now wakes up ten times a second and lets a pending collection go on.
+- **Less compiling:** a core sends each block it compiles to all other cores, which keep it for ten
+  minutes and use it before compiling it themselves. A guest that moves its programs between cores
+  compiles about half as much. Benchmark scores are the same as in 1.2.
+
+## What's new in 1.2
 
 - **Faster multi-core:** WebKit compiles a WebAssembly atomic load to a locked read-modify-write, so
   eight guest cores queued behind reads that never needed a lock. The hot reads are plain loads now:
