@@ -74,6 +74,16 @@ if [ ! -e /tmp/.xstarted ]; then
         sleep 600; rm -f /tmp/.bbweb-prewarming   # safety net if the engine never loads its page
       fi
     ) &
+    # v27: openbox can sleep on "map this window" requests it read while still starting (panel and terminal
+    # run but stay hidden, only the wallpaper shows) until its next X event. A root property change is one:
+    # send it every second until the panel is on screen, then a few more for the windows after it.
+    (
+      n=0; k=0
+      while [ "$n" -lt 240 ] && [ "$k" -lt 10 ]; do
+        sleep 1; n=$((n+1)); xsetroot -name Bootbox 2>/dev/null
+        xwininfo -name tint2 2>/dev/null | grep -q IsViewable && k=$((k+1))
+      done
+    ) &
     # Self-heal: if the panel still isn't on screen after 2 minutes, start it again.
     (
       sleep 120

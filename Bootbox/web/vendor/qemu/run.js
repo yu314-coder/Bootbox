@@ -183,6 +183,11 @@
       const a = self.Module.arguments, i = a.indexOf("-m");
       if (i >= 0 && a[i + 1] != null) a[i + 1] = opts.ram + "M";
     }
+    // Disk threads: QEMU starts up to 64 when a guest reads much at once, and here each one is a web worker
+    // with its own copy of the engine's glue (~5-10 MB). Every file read goes through the page's one
+    // thread anyway, so four are as fast: opening Android's browser peaks ~150 MB lower.
+    if (self.Module && self.Module.arguments && !self.Module.arguments.some((x) => /^main-loop,/.test(x)))
+      self.Module.arguments.unshift("-object", "main-loop,id=mainloop0,thread-pool-max=4");
     // CPU name (build 101): the CPUID brand string guests and CPU-Z show ("Specification"). qemu64's
     // default, "QEMU Virtual CPU version 2.5+", reads like real hardware; say what it is. Cold-boot
     // guests only (a resumed snapshot keeps its CPU definition). QEMU caps it at 48 characters.

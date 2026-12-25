@@ -136,6 +136,10 @@ how the cache is kept small.
 - **Android needs about 265 MB less memory** (home screen: 2,135 → 1,870 MB, measured in the iPad
   simulator). Its saved state lists 394 MB of empty pages; the engine read each of them to see that it was
   empty, and WebKit commits memory on a read. They are skipped now.
+- **Smaller memory peaks:** the engine started up to 64 disk threads, each a web worker with its own copy of
+  the engine's glue. Four do the same work. Opening Android's browser peaks at about 2,360 MB instead of 2,610 MB.
+- **Linux (Desktop) always shows its taskbar and terminal** (image v27): the window manager could sleep on the
+  first windows' requests, leaving only the wallpaper until a tap.
 - **Less compiling:** a core sends each block it compiles to all other cores, which keep it for ten
   minutes and use it before compiling it themselves. A guest that moves its programs between cores
   compiles about half as much. Benchmark scores are the same as in 1.2.
