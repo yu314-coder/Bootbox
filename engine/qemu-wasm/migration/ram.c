@@ -3892,6 +3892,7 @@ static int ram_load_precopy(QEMUFile *f)
         ram_addr_t addr;
         void *host = NULL, *host_bak = NULL;
         uint8_t ch;
+        bool first_copy G_GNUC_UNUSED = false;
 
         /*
          * Yield periodically to let main loop run, but an iteration of
@@ -3952,6 +3953,7 @@ static int ram_load_precopy(QEMUFile *f)
                 break;
             }
             if (!migration_incoming_in_colo_state()) {
+                first_copy = !ramblock_recv_bitmap_test(block, host);
                 ramblock_recv_bitmap_set(block, host);
             }
 
@@ -3970,6 +3972,17 @@ static int ram_load_precopy(QEMUFile *f)
                 ret = -EINVAL;
                 break;
             }
+#ifdef __EMSCRIPTEN__
+            /*
+             * Guest memory starts out zeroed (qemu_wasm_alloc_zeroed) and is
+             * not filled by anything before an incoming state, so the first
+             * copy of a zero page needs no work. Even checking it would claim
+             * the page: WebKit commits wasm memory on a read.
+             */
+            if (first_copy) {
+                break;
+            }
+#endif
             ram_handle_zero(host, TARGET_PAGE_SIZE);
             break;
 

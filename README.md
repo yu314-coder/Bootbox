@@ -133,6 +133,9 @@ how the cache is kept small.
   some minutes of use. A thread that fell asleep in the middle of WebKit's garbage collection kept the
   collector's helpers, and a thread asking for a collection waited for them for ever. Every sleep in the
   engine now wakes up ten times a second and lets a pending collection go on.
+- **Android needs about 265 MB less memory** (home screen: 2,135 → 1,870 MB, measured in the iPad
+  simulator). Its saved state lists 394 MB of empty pages; the engine read each of them to see that it was
+  empty, and WebKit commits memory on a read. They are skipped now.
 - **Less compiling:** a core sends each block it compiles to all other cores, which keep it for ten
   minutes and use it before compiling it themselves. A guest that moves its programs between cores
   compiles about half as much. Benchmark scores are the same as in 1.2.
