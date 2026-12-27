@@ -3,7 +3,7 @@
 printf 't:%s\nm:share\nn:02:00:00:00:00:01\n' "$(date +%s)" > /apack-arm/info
 export MESA_GLES_VERSION_OVERRIDE=3.0 MESA_GLSL_VERSION_OVERRIDE=300
 mkdir -p /awasi
-exec /qemu/build/qemu-system-aarch64 -nographic -L /apack-arm -M virt -cpu cortex-a76 -m 1280M \
+exec /qemu/build/qemu-system-aarch64 -nographic -L /apack-arm -M virt -cpu cortex-a76 -m 1024M \
   -accel tcg,tb-size=256,thread=multi -smp 4 \
   -drive if=virtio,format=raw,readonly=on,file=/apack-arm/rootfs.bin \
   -drive if=virtio,format=qcow2,file=/apack-arm/userdata.qcow2,cache=writeback,discard=unmap \

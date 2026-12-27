@@ -45,3 +45,14 @@ userdata disk - then `switch_root`s into Android's own `/init` with the redroid 
 - Known: uninstalling an app restarts Android's system process (the disabled KeyChain package fails an
   assertion in the device-policy service).
 
+## Image v16 (December 2026): less memory
+
+- The guest has **1024 MB** (`-m 1024M` in `aboot-arm.sh`, `acap-arm.sh` and the app's `arg-module.js`; pack `api` 2,
+  because an app that still passes 1280 cannot load this state).
+- `slim.sh` removes the system apps without a use here from the unpacked image.
+- `zero-free.sh` runs right before the save: unused memory goes into the state as empty pages, which the engine skips.
+- Memory of the page in the iPad simulator, home screen / with the browser open, at the peak: v15 2270-2497 / 2179-2463 MB,
+  v16 with the engine of the same build 1614-1719 / 1837-1884 MB.
+- Save only once, from a cold boot. A state that was resumed and saved again looks fine but opens no app: the graphics
+  stack waits for a request of the first session.
+- Dropping the page cache costs time once: the first start of Gallery after a resume takes about 10 s longer than in v15.

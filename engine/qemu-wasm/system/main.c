@@ -42,6 +42,14 @@ int qemu_default_main(void)
 
 int (*qemu_main)(void) = qemu_default_main;
 
+/*
+ * Asyncify re-enters main() every time the main loop wakes from a wait, so the host counts it as a
+ * hot function. binaryen inlines qemu_init (one caller) into it and makes it 65 KB: about a minute
+ * after the start WebKit's optimizing compiler then takes 400+ MB for it. A function whose address
+ * is taken is not inlined.
+ */
+static void *qemu_init_keep[] __attribute__((used)) = { (void *)qemu_init };
+
 int main(int argc, char **argv)
 {
     qemu_init(argc, argv);

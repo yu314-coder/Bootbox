@@ -86,7 +86,17 @@
   "url": "https://github.com/yu314-coder/Bootbox/releases/download/android64-v15/qemu-android64-v15.data.gz",
   "name": "qemu-android64-arm15-2441148485.data.gz",
   "size": 1111814368,
-  "loadjs": "Bootbox/web/vendor/qemu-android/load.js",
+  "loadjs": "guest-index/android-v15.files.json",
   "notes": "ARM64 Android 12; typing fixed, web browser with tabs, clock set in the guest"
+ },
+ {
+  "guest": "android",
+  "v": 16,
+  "api": 2,
+  "url": "https://github.com/yu314-coder/Bootbox/releases/download/android64-v16/qemu-android64-v16.data.gz",
+  "name": "qemu-android64-arm16-1957645161.data.gz",
+  "size": 947165764,
+  "loadjs": "Bootbox/web/vendor/qemu-android/load.js",
+  "notes": "ARM64 Android 12 with 1024 MB; about a quarter less memory in the app"
  }
 ]

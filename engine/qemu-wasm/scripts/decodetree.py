@@ -35,6 +35,8 @@ arguments = {}
 formats = {}
 allpatterns = []
 anyextern = False
+split_limit = 0      # --split=N: a branch with more than N patterns becomes a function
+split_functions = []
 testforerror = False
 
 translate_prefix = 'trans'
@@ -709,6 +711,29 @@ class IncMultiPattern(MultiPattern):
 #end IncMultiPattern
 
 
+def count_patterns(n):
+    """Number of patterns below a node of the decode tree"""
+    if isinstance(n, Tree):
+        return sum(count_patterns(s) for (b, s) in n.subs)
+    if isinstance(n, MultiPattern):
+        t = getattr(n, 'tree', None)
+        return count_patterns(t) if t else sum(count_patterns(p) for p in n.pats)
+    return 1
+
+
+def output_split(i, node, outerbits, outermask):
+    """--split: emit NODE as a function of its own, and the call to it here"""
+    global output_fd
+    outer_fd = output_fd
+    output_fd = io.StringIO()
+    node.output_code(4, False, outerbits, outermask)
+    body = output_fd.getvalue()
+    output_fd = outer_fd
+    name = f'{decode_function}_part{len(split_functions)}'
+    split_functions.append((name, body))
+    output(str_indent(i), f'if ({name}(ctx, insn)) return true;\n')
+
+
 class Tree:
     """Class representing a node in a decode tree"""
 
@@ -770,7 +795,10 @@ class Tree:
             output(ind, 'case ', str_case(b), ':\n')
             output(ind, '    /* ',
                    str_match_bits(innerbits, innermask), ' */\n')
-            s.output_code(i + 4, extracted, innerbits, innermask)
+            if split_limit and not extracted and count_patterns(s) > split_limit:
+                output_split(i + 4, s, innerbits, innermask)
+            else:
+                s.output_code(i + 4, extracted, innerbits, innermask)
             output(ind, '    break;\n')
         output(ind, '}\n')
 # end Tree
@@ -1511,12 +1539,13 @@ def main():
     global variablewidth
     global anyextern
     global testforerror
+    global split_limit
 
     decode_scope = 'static '
 
     long_opts = ['decode=', 'translate=', 'output=', 'insnwidth=',
                  'static-decode=', 'varinsnwidth=', 'test-for-error',
-                 'output-null']
+                 'output-null', 'split=']
     try:
         (opts, args) = getopt.gnu_getopt(sys.argv[1:], 'o:vw:', long_opts)
     except getopt.GetoptError as err:
@@ -1549,6 +1578,8 @@ def main():
             testforerror = True
         elif o == '--output-null':
             output_null = True
+        elif o == '--split':
+            split_limit = int(a)
         else:
             assert False, 'unhandled option'
 
@@ -1624,21 +1655,48 @@ def main():
         f = formats[n]
         f.output_extract()
 
-    output(decode_scope, 'bool ', decode_function,
-           '(DisasContext *ctx, ', insntype, ' insn)\n{\n')
-
     i4 = str_indent(4)
 
-    if len(allpatterns) != 0:
+    def output_union():
         output(i4, 'union {\n')
         for n in sorted(arguments.keys()):
             f = arguments[n]
             output(i4, i4, f.struct_name(), ' f_', f.name, ';\n')
         output(i4, '} u;\n\n')
+
+    # --split: the parts are collected while the main function is generated,
+    # and have to be written before it
+    main_fd = output_fd
+    output_fd = io.StringIO()
+
+    output(decode_scope, 'bool ', decode_function,
+           '(DisasContext *ctx, ', insntype, ' insn)\n{\n')
+
+    if len(allpatterns) != 0:
+        output_union()
         toppat.output_code(4, False, 0, 0)
 
     output(i4, 'return false;\n')
     output('}\n')
+
+    main_code = output_fd.getvalue()
+    output_fd = main_fd
+    for (name, body) in split_functions:
+        output('static bool ', name, '(DisasContext *ctx, ', insntype, ' insn)\n{\n')
+        output_union()
+        output(body)
+        output(i4, 'return false;\n')
+        output('}\n\n')
+    output(main_code)
+    if split_functions:
+        # A link-time optimizer that ignores noinline (binaryen) inlines every
+        # function with one caller; it leaves those whose address is taken.
+        output('\nstatic void *', decode_function, '_split_keep[] __attribute__((used)) = {\n')
+        for (name, body) in split_functions:
+            output(i4, '(void *)', name, ',\n')
+        for n in sorted(out_pats.keys()):
+            output(i4, '(void *)', translate_prefix, '_', n, ',\n')
+        output('};\n')
 
     if variablewidth:
         output('\n', decode_scope, insntype, ' ', decode_function,

@@ -22,8 +22,8 @@
     { id: "x64pw", name: "Linux (Terminal)", sub: "64-bit Linux console · Python 3.12 + pip · Wine for .exe · internet", icon: "🐍", svg: "terminal", tag: "TERMINAL", dlMB: 310,
       guest: "x64pw", ram: 1536,
       note: "64-bit (x86_64) Alpine Linux in a terminal — cores 1–8 in UEFI Setup. Python 3.12 + pip, Wine (32 & 64-bit .exe) and real internet. Terminal on the LEFT; the panel on the RIGHT has quick buttons and shows graphical output when you start an X app or a Wine .exe. Downloaded once (~310 MB), then the guest disk is read straight from this device's storage as needed." },
-    { id: "android64", name: "Android", sub: "Android 12 ARM64 · runs ARM apps · GPU-accelerated · Pixel-style launcher · quad-core", icon: "🤖", svg: "android", tag: "ANDROID", dlMB: 1060,
-      guest: "android64", ram: 1280,
+    { id: "android64", name: "Android", sub: "Android 12 ARM64 · runs ARM apps · GPU-accelerated · Pixel-style launcher · quad-core", icon: "🤖", svg: "android", tag: "ANDROID", dlMB: 903,
+      guest: "android64", ram: 1024,
       note: "Android 12 for ARM64 (arm64-v8a), so apps with ARM-only native code run. 4 emulated cores; every screen is drawn on the iPad's GPU (Bootbox GPU bridge). It resumes from a snapshot taken at the home screen (Lawnchair launcher, Back / Home / Recents buttons), so it opens in seconds instead of a multi-minute cold boot. Touch the screen directly — touches go straight to Android's touchscreen and a dot shows each finger; ⌨ Keyboard types text. Web (on the home screen) is a browser with tabs that runs inside Android. Downloaded once (~1 GB). No Google Play." },
   ];
 

@@ -263,6 +263,6 @@ Module['FS_createPath']("/", "pack", true, true);
     }
     // Bootbox guest updates: a newer guest pack (run.js opts.pack, from the hosted version list) brings its own
     // file table - plain data, same shape as the built-in one below.
-    loadPackage((typeof self !== "undefined" && self.BootboxPackIndex) || {"files": [{"filename": "/pack/Image", "start": 0, "end": 38728192}, {"filename": "/pack/efi-virtio.rom", "start": 38728192, "end": 38888960}, {"filename": "/pack/initrd.gz", "start": 38888960, "end": 39547853}, {"filename": "/pack/rootfs.bin", "start": 39547853, "end": 691352525}, {"filename": "/pack/userdata.qcow2", "start": 691352525, "end": 1061630925}, {"filename": "/pack/vm.state", "start": 1061630925, "end": 2441148485}], "remote_package_size": 2441148485});
+    loadPackage((typeof self !== "undefined" && self.BootboxPackIndex) || {"files": [{"filename": "/pack/Image", "start": 0, "end": 38728192}, {"filename": "/pack/efi-virtio.rom", "start": 38728192, "end": 38888960}, {"filename": "/pack/initrd.gz", "start": 38888960, "end": 39547853}, {"filename": "/pack/rootfs.bin", "start": 39547853, "end": 652526541}, {"filename": "/pack/userdata.qcow2", "start": 652526541, "end": 1035846605}, {"filename": "/pack/vm.state", "start": 1035846605, "end": 1957645161}], "remote_package_size": 1957645161});
 
   })();

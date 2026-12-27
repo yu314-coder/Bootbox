@@ -73,7 +73,7 @@
     { id: "android64", name: "Android", boot: "q64",
       // v10 (Nov 2026): ARM64 Android (arm64-v8a, so ARM-only apps run) on the aarch64 build of the same engine.
       base: "vendor/qemu-android/", engineBase: "vendor/qemu-aarch64/", wasm: "qemu-system-aarch64.wasm",
-      url: "", ram: 1280, minRam: 1280, maxRam: 1280, cores: 4, minCores: 4, maxCores: 4, gui: true, android: true,   // RAM + cores fixed by the warm snapshot
+      url: "", ram: 1024, minRam: 1024, maxRam: 1024, cores: 4, minCores: 4, maxCores: 4, gui: true, android: true,   // RAM + cores fixed by the warm snapshot
       // Android's code footprint overflows the engine's default 15000 live compiled blocks (shared by
       // all 4 vCPUs) → constant evict/recompile churn. Mac-measured cold Settings launch: v3 1-core 605s,
       // v4 4-core 314s, v4 + max=45000 53-109s. A host that can't hold that many just interprets past it.
@@ -85,7 +85,7 @@
       // vCPUs, forced full collections, regions as a second tier). Five CoreMark runs with a Settings launch
       // between each: pool 174 MB -> 112-125 MB, CoreMark 2530-2640 -> 3090-3310.
       tune: { max: 45000, lazywasm: 1, tsc: 1, share: 1, gcmem: 300, regtier: 20000 }, fastTci: true,
-      pack: { key: "android", v: 15, api: [1, 1] } },
+      pack: { key: "android", v: 16, api: [2, 2] } },
     // (The ARM64 guest — vendor/qemu-aarch64/, its own engine — is no longer offered: the systems are
     // Linux Desktop, Linux Terminal, Android, and the Windows images through the ISO/disk path.)
   ];
@@ -181,8 +181,12 @@
       // (Web: Android's WebView behind a toolbar, address / search bar and tabs, ubuntu-build/android-arm/web)
       // instead of the WebView test shell; the clock and the default route are set by a service in the guest
       // from the time the app writes into the pack share, so HTTPS works right after a resume.
-      { url: "https://github.com/yu314-coder/Bootbox/releases/download/android64-v15/qemu-android64-v15.data.gz",
-        name: "qemu-android64-arm15-2441148485.data.gz", mb: 1060, size: 1111814368 },
+      // v16 (Dec 2026): less memory, for iPhones - the guest has 1024 MB instead of 1280, system apps without a
+      // use here are gone (camera, contacts, calendar, Bluetooth, NFC, printing, ...), and unused guest memory is
+      // zeroed before the state is saved (the engine skips empty pages). Needs "-m 1024" on the QEMU command
+      // line: pack api 2.
+      { url: "https://github.com/yu314-coder/Bootbox/releases/download/android64-v16/qemu-android64-v16.data.gz",
+        name: "qemu-android64-arm16-1957645161.data.gz", mb: 903, size: 947165764 },
     ] },
   };
   // The boot menu (biosmenu.js) shows whether each system is downloaded and how big it is.

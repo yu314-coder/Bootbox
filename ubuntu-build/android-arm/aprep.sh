@@ -40,8 +40,8 @@ $A shell "settings put secure immersive_mode_confirmations confirmed; settings p
 # (KeyChain crashes here: no AndroidKeyStore provider -> SystemUI's SysUiBg waited on its bind forever
 #  and every quick-settings tile stayed blank. Disabled, the bind fails at once. Battery: the VM has none,
 #  healthd says 0% -> Lawnchair's At a Glance showed "Battery low".)
-for p in app.lawnchair com.android.systemui com.android.settings com.android.contacts com.android.deskclock \
-         com.android.gallery3d com.android.documentsui com.android.calendar com.bootbox.web; do
+for p in app.lawnchair com.android.systemui com.android.settings com.android.deskclock \
+         com.android.gallery3d com.android.documentsui com.bootbox.web; do
   $A shell "cmd package compile -m speed -f $p" | tail -1
 done
 # compiled code takes effect in new processes: restart the apps, then open each once (warm caches)
@@ -54,8 +54,8 @@ $A shell "settings put secure sysui_qs_tiles internet,bt,flashlight,dnd,alarm,ai
 # the launcher restarts only once the system bars are back: started while SystemUI was down it measured the
 # screen without them and kept that layout (v15 first takes: the home icons sat 22 px high, labels cut off)
 $A shell "am force-stop app.lawnchair; input keyevent KEYCODE_HOME"; sleep 20
-for c in com.android.settings/.Settings com.android.deskclock/.DeskClock com.android.contacts/.activities.PeopleActivity \
-         com.android.documentsui/.LauncherActivity com.android.calendar/.AllInOneActivity; do
+for c in com.android.settings/.Settings com.android.deskclock/.DeskClock \
+         com.android.documentsui/.LauncherActivity; do
   $A shell "am start -W -n $c" | grep -E "TotalTime"; sleep 3; $A shell "input keyevent KEYCODE_HOME"; sleep 3
 done
 # the browser (web/, v15): started once so the WebView code and its GPU programs are warm in the snapshot, then closed

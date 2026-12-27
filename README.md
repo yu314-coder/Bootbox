@@ -446,7 +446,7 @@ core emulation: idle, startup, memory, and the engine tax.
 The Android option is a real **ARM64 (arm64-v8a) AOSP userspace**, the same architecture as phones,
 so apps that ship only ARM native code install and run. Android init, Binder/HwBinder/VndBinder,
 ART, Package Manager, System UI and the Lawnchair home screen all run inside a full-system
-QEMU-Wasm virtual machine: the aarch64 build of the Bootbox engine, with 4 cores and 1280 MB of
+QEMU-Wasm virtual machine: the aarch64 build of the Bootbox engine, with 4 cores and 1024 MB of
 RAM. There is no container runtime in the guest: a small initramfs prepares the devices and
 starts Android's own `init`. The system is a read-only SquashFS, and a real ext4 virtio userdata
 disk gives `/data` the security xattrs Android requires.

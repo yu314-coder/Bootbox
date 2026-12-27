@@ -8,7 +8,7 @@ Module['arguments'] =
     // /data, then becomes Android's own init (ubuntu-build/android-arm/). Graphics: the Bootbox GPU bridge (Mesa
     // bbgpu built for arm64). ro.hw_timeout_multiplier=50 in build.prop (no -icount, see the x86 notes).
     // Network: keep "-nic none" last - run.js swaps it for the netstack socket + virtio-net-pci (also the display path).
-    "-nographic", "-M", "virt", "-cpu", "cortex-a76", "-m", "1280M",
+    "-nographic", "-M", "virt", "-cpu", "cortex-a76", "-m", "1024M",
     "-accel", "tcg,tb-size=256,thread=multi", "-smp", "4",
     "-L", "/pack/",
     "-incoming", "file:/pack/vm.state",

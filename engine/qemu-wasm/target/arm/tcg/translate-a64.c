@@ -13981,6 +13981,32 @@ static void disas_a64_legacy(DisasContext *s, uint32_t insn)
     }
 }
 
+/* Taking the parts' addresses keeps binaryen (wasm-opt -O3 at link time, which ignores
+ * noinline) from inlining every single-caller group into one 300 KB decoder function: WebKit's
+ * optimizing compiler needs hundreds of MB for a function of that size. */
+static void *disas_a64_parts_keep[] __attribute__((used)) = {
+    (void *)disas_logic_reg, (void *)disas_add_sub_ext_reg, (void *)disas_add_sub_reg, (void
+    *)disas_data_proc_3src, (void *)disas_adc_sbc, (void *)disas_rotate_right_into_flags, (void
+    *)disas_evaluate_into_flags, (void *)disas_cc, (void *)disas_cond_select, (void
+    *)disas_data_proc_1src, (void *)disas_data_proc_2src, (void *)disas_data_proc_reg, (void
+    *)disas_fp_compare, (void *)disas_fp_ccomp, (void *)disas_fp_csel, (void *)disas_fp_1src, (void
+    *)disas_fp_2src, (void *)disas_fp_3src, (void *)disas_fp_imm, (void *)disas_fp_fixed_conv, (void
+    *)disas_fp_int_conv, (void *)disas_data_proc_fp, (void *)disas_simd_ext, (void *)disas_simd_tb,
+    (void *)disas_simd_zip_trn, (void *)disas_simd_across_lanes, (void *)disas_simd_copy, (void
+    *)disas_simd_mod_imm, (void *)disas_simd_scalar_copy, (void *)disas_simd_scalar_pairwise, (void
+    *)disas_simd_scalar_shift_imm, (void *)disas_simd_scalar_three_reg_diff, (void
+    *)disas_simd_scalar_three_reg_same, (void *)disas_simd_scalar_two_reg_misc, (void
+    *)disas_simd_shift_imm, (void *)disas_simd_three_reg_diff, (void *)disas_simd_3same_logic, (void
+    *)disas_simd_3same_float, (void *)disas_simd_3same_int, (void *)disas_simd_three_reg_same, (void
+    *)disas_simd_three_reg_same_fp16, (void *)disas_simd_three_reg_same_extra, (void
+    *)disas_simd_two_reg_misc, (void *)disas_simd_two_reg_misc_fp16, (void *)disas_simd_indexed,
+    (void *)disas_crypto_aes, (void *)disas_crypto_three_reg_sha, (void *)disas_crypto_two_reg_sha,
+    (void *)disas_crypto_three_reg_sha512, (void *)disas_crypto_two_reg_sha512, (void
+    *)disas_crypto_four_reg, (void *)disas_crypto_xar, (void *)disas_crypto_three_reg_imm2, (void
+    *)disas_data_proc_simd, (void *)disas_data_proc_simd_fp, (void *)disas_a64_legacy, (void
+    *)disas_a64, (void *)disas_sme, (void *)disas_sve,
+};
+
 static void aarch64_tr_init_disas_context(DisasContextBase *dcbase,
                                           CPUState *cpu)
 {
@@ -14187,9 +14213,12 @@ static void aarch64_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
         disas_sme_fa64(s, insn);
     }
 
+    /* Without SVE / SME in the CPU model every pattern of those two decoders is rejected by its
+     * feature check: skip them (they are large, and ran for every instruction disas_a64 leaves). */
     if (!disas_a64(s, insn) &&
-        !disas_sme(s, insn) &&
-        !disas_sve(s, insn)) {
+        !(dc_isar_feature(aa64_sme, s) && disas_sme(s, insn)) &&
+        !((dc_isar_feature(aa64_sve, s) || dc_isar_feature(aa64_sme, s)) &&
+          disas_sve(s, insn))) {
         disas_a64_legacy(s, insn);
     }
 
