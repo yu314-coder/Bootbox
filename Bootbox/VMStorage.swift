@@ -21,6 +21,48 @@ enum VMStorage {
         return d
     }
 
+    /// Files exchanged with the guests: Files app > Bootbox > Shared (vendor/qemu/fileshare.js keeps it in
+    /// step with the running system).
+    static func sharedDir() -> URL {
+        let d = importsDir().appendingPathComponent("Shared", isDirectory: true)
+        try? FileManager.default.createDirectory(at: d, withIntermediateDirectories: true)
+        return d
+    }
+
+    /// A path inside the Shared folder. The name can come from a guest: nothing hidden, nothing outside.
+    static func sharedURL(_ rel: String) -> URL? {
+        let parts = rel.split(separator: "/", omittingEmptySubsequences: false)
+        guard !parts.isEmpty, parts.count <= 24, !rel.contains("\0"),
+              !parts.contains(where: { $0.isEmpty || $0.hasPrefix(".") || $0.utf8.count > 250 }) else { return nil }
+        let base = sharedDir().resolvingSymlinksInPath(), root = base.path
+        let u = base.appendingPathComponent(rel)
+        // no link on the way may lead out of the folder (folders that don't exist yet cannot be links)
+        var dir = u.deletingLastPathComponent()
+        while dir.path.count > root.count, !FileManager.default.fileExists(atPath: dir.path) { dir.deleteLastPathComponent() }
+        let parent = dir.resolvingSymlinksInPath().path
+        guard parent == root || parent.hasPrefix(root + "/") else { return nil }
+        if (try? u.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true { return nil }
+        return u
+    }
+
+    /// Every file in the Shared folder: relative path, size, change time (ms).
+    static func listShared(limit: Int = 5000) -> [[String: Any]] {
+        let keys: [URLResourceKey] = [.isRegularFileKey, .fileSizeKey, .contentModificationDateKey]
+        let root = sharedDir().resolvingSymlinksInPath()
+        guard let e = FileManager.default.enumerator(at: root, includingPropertiesForKeys: keys, options: [.skipsHiddenFiles]) else { return [] }
+        var out: [[String: Any]] = []
+        for case let u as URL in e {
+            guard let v = try? u.resourceValues(forKeys: Set(keys)), v.isRegularFile == true,
+                  !u.lastPathComponent.hasSuffix(".part") else { continue }
+            let path = u.resolvingSymlinksInPath().path
+            guard path.hasPrefix(root.path + "/") else { continue }
+            out.append(["p": String(path.dropFirst(root.path.count + 1)), "s": v.fileSize ?? 0,
+                        "m": Int((v.contentModificationDate?.timeIntervalSince1970 ?? 0) * 1000)])
+            if out.count >= limit { break }
+        }
+        return out
+    }
+
     /// Legacy/in-app ISO drop location.
     static func docsISOsDir() -> URL {
         let d = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
@@ -60,6 +102,11 @@ enum VMStorage {
     /// cluttered with half-written images. Safe to call at launch — no decompress is in
     /// flight then (the gunzip is only kicked off later from the boot menu).
     static func cleanupStale() {
+        if let e = FileManager.default.enumerator(at: sharedDir(), includingPropertiesForKeys: nil) {   // copies cut short
+            for case let u as URL in e where u.lastPathComponent.hasPrefix(".") && u.lastPathComponent.hasSuffix(".part") {
+                try? FileManager.default.removeItem(at: u)
+            }
+        }
         let dir = importsDir()
         for n in (try? FileManager.default.contentsOfDirectory(atPath: dir.path)) ?? []
             where n.hasSuffix(".part") || supersededPacks.contains(n) {

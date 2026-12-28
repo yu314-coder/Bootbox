@@ -383,6 +383,8 @@
       // gives the guest a /share folder the host reads/writes through Module.FS — for Save/Share.
       let info = "t:" + Math.round(Date.now() / 1000) + "\nm:share\n";
       if (opts.netWs) info += "n:02:00:00:00:00:01\n";
+      // Files made in the guest's home folder are saved on the iPad: start a small watcher first (fileshare.js)
+      if (opts.fileAgent && self.BootboxShare) { try { info += self.BootboxShare.linuxBoot(mod.FS); } catch (e) { console.log("[share] " + e); } }
       mod.FS.writeFile("/pack/info", info);
       // Native web (desktop v14): the guest's `bbweb` launcher opens pages in the app's native browser
       // (the iPad's own WebKit, ~300x faster than WebKit on the emulated CPU) when this flag exists.

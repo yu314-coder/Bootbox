@@ -129,6 +129,15 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
+- **Files move by themselves:** Files app › Bootbox › **Shared** is one folder for the iPad, Linux (`~/Shared`)
+  and Android (Download), kept in step while a system runs. What you make in Linux's home folder or in
+  Android's Pictures, Camera, Documents, Movies and Music is saved there too (`Shared/Linux`,
+  `Shared/Android`) and is put back the next time that system starts - a guest's own disk is not kept. The
+  **Files** button under the guest's screen adds files from the iPad, shows what is saved and installs APKs.
+  A deletion never spreads to the other side; a file changed on both sides is kept twice. Not copied into
+  Linux: files over 128 MB; into Android: over 256 MB (iPhone 64 MB).
+- **Linux can create files in the shared folder:** the engine answered "no such file" with a number Linux does
+  not know, so every new file or folder there failed.
 - **No more freezes during a memory clean-up:** a guest, Android most of all, could stop for good after
   some minutes of use. A thread that fell asleep in the middle of WebKit's garbage collection kept the
   collector's helpers, and a thread asking for a collection waited for them for ever. Every sleep in the

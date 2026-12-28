@@ -1362,6 +1362,7 @@
             <button class="kbtn" data-k="ctrlc">^C</button>
             <button class="kbtn" id="kzoom" data-k="zoom" title="Zoom the guest screen: 1× → 1.5× → 2× → 3×">🔍</button>
             <button class="kbtn" id="kfull" data-k="full" title="Show / hide the top bar (boot menu, stop, save, share, cores)">☰ <span class="wide">Top bar</span></button>
+            <button class="kbtn" id="kfiles" data-k="files" style="display:none" title="Move files between this system and the iPad">📂 <span class="wide">Files</span></button>
             <span style="flex:1"></span>
             <button class="kbtn" data-k="left">←</button>
             <button class="kbtn" data-k="up">↑</button>
@@ -1448,6 +1449,8 @@
         let emu = null;
         let qemuTerm = null;   // 64-bit QEMU xterm (set when q64 boots); the keyboard routes here, not to v86 `emu`
         let panel64Ref = null; // the QEMU_PANEL (set in boot64); the keyboard routes to the GUI's noVNC when its tab is active
+        let share = null;      // 64-bit guests: the Shared folder kept in step with the guest (vendor/qemu/fileshare.js)
+        const filesBtn = body.querySelector("#kfiles");
         let qemuFs = null;     // 64-bit guest /share file API (read/write/list Module.FS "/share") for Save/Share
         // window.__q64Live: a QEMU-Wasm engine has instantiated in THIS page realm. Emscripten/QEMU can't be
         // re-instantiated in the same realm (workers + wasm SharedMemory persist), so a second boot (e.g. after
@@ -1611,6 +1614,7 @@
               const reboot = JSON.stringify({ guest: g.id, cores: +coresSel.value || undefined, ram: +ramInput.value || undefined, t: Date.now() });
               try { sessionStorage.setItem("bootbox.reboot", reboot); } catch (e) {}
               try { localStorage.setItem("bootbox.reboot", reboot); } catch (e) {}   // survives a fresh web view
+              if (share) { status.textContent = "Saving files…"; try { await share.flush(9000); } catch (e) {} share.stop(); share = null; }
               try { status.textContent = "Rebooting to apply new settings…"; } catch (e) {}
               // Prefer a FRESH web view (new WebContent process): a plain reload keeps the old process,
               // which still held the previous guest's ~2 GB of wasm memory, so the next 64-bit guest
@@ -1822,11 +1826,12 @@
             if (!window.QEMU_WASM) {
               await new Promise((res, rej) => {
                 const s = document.createElement("script");
-                s.src = "vendor/qemu/run.js?v=14";
+                s.src = "vendor/qemu/run.js?v=15";
                 s.onload = res; s.onerror = () => rej(new Error("missing QEMU-Wasm pack"));
                 document.head.appendChild(s);
               });
             }
+            if (!g.pc) { try { await loadScriptOnce("vendor/qemu/fileshare.js"); } catch (e) { console.log("[share] " + e); } }
             if (!window.QEMU_PANEL) {
               await new Promise((res, rej) => {
                 const s = document.createElement("script");
@@ -1968,8 +1973,16 @@
               nativeWeb: false,   // 1.2 (3): Web in the Linux desktop is the guest's own browser again
               onGuestOpenUrl: (u) => openHostBrowser(String(u || "").trim()),
               onStatus: (m) => { try { status.textContent = m; } catch (e) {} },
+              fileAgent: !g.android && !g.pc,   // Linux: save what is made in the home folder (fileshare.js)
               onReady: (r) => {
                 setState("Running");
+                if (!g.pc && window.BootboxShare && window.Bridge && Bridge.onDevice) {
+                  try {
+                    share = window.BootboxShare.start({ kind: g.android ? "android" : "linux", net: NET_BASE, phone: IS_PHONE,
+                      onEvent: (t, ok) => { if (ok) { flashBtn(filesBtn, t.length > 34 ? "✓ Saved" : t, true); status._hold = nowMs() + 5000; status.textContent = t; } } });
+                    filesBtn.style.display = "";
+                  } catch (e) { console.log("[share] " + e); }
+                }
                 window.__q64Live = true;   // engine is live in this realm → a later reboot must reload (see boot()).
                 qemuTerm = r && (r.xterm || r.term); qemuFs = r && r.fs; panel64Ref = panel64;
                 try { panel64.setFs && panel64.setFs(qemuFs); } catch (e) {}   // Files tab ⬆/⬇ transfers
@@ -2016,28 +2029,21 @@
         // RIGHT where the user tapped (the bottom status line is easy to miss / gets overwritten).
         const flashBtn = (btn, label, ok) => {
           if (!btn) return;
-          const o = btn._orig || (btn._orig = btn.textContent);
+          const o = btn._orig || (btn._orig = btn.innerHTML);
           btn.textContent = label;
           btn.style.background = ok ? "#0a7d28" : "#b00020"; btn.style.color = "#fff"; btn.style.borderColor = "transparent";
-          clearTimeout(btn._t); btn._t = setTimeout(() => { btn.textContent = o; btn.style.background = ""; btn.style.color = ""; btn.style.borderColor = ""; }, 4000);
+          clearTimeout(btn._t); btn._t = setTimeout(() => { btn.innerHTML = o; btn.style.background = ""; btn.style.color = ""; btn.style.borderColor = ""; }, 4000);
         };
         const saveBtn = body.querySelector("#save");
         if (saveBtn) saveBtn.onclick = async () => {
           status._hold = nowMs() + 20000;   // keep our messages visible; the serial mirror won't overwrite them
           const g = GUESTS.find(x => x.id === guestSel.value) || GUESTS[0];
-          if (g.boot === "q64") {   // 64-bit: "Save" copies the guest's /share files out to the Bootbox folder (Files app)
-            if (!qemuFs) { status.textContent = "Boot the 64-bit Linux first."; flashBtn(saveBtn, "boot first", false); return; }
-            saveBtn.disabled = true; status.textContent = "Saving files from /share…";
-            let cnt = 0;
-            try {
-              for (const f of (qemuFs.list() || [])) {
-                if (!f || f[0] === ".") continue;
-                try { const b = qemuFs.read(f); if (b && b.length && (await fetch("/save/" + encodeURIComponent(f), { method: "POST", body: b })).ok) cnt++; } catch (e) {}
-              }
-            } catch (e) {}
+          if (g.boot === "q64") {   // 64-bit: save the files made in the guest now (they are saved by themselves too)
+            if (!share) { status.textContent = "Start Linux or Android first."; flashBtn(saveBtn, "start it first", false); return; }
+            saveBtn.disabled = true; status.textContent = "Saving files…";
+            await share.flush(20000);
             saveBtn.disabled = false;
-            status.textContent = cnt ? ("Saved " + cnt + " file(s) from /share to the Bootbox folder.") : "Nothing in /share yet — in the guest, copy files there (e.g. cp file /share/).";
-            flashBtn(saveBtn, cnt ? ("✓ saved " + cnt) : "/share empty", cnt > 0);
+            status.textContent = "Your files are in the Files app: Bootbox › Shared."; flashBtn(saveBtn, "✓ Saved", true);
             return;
           }
           if (!emu || !emu.save_state || g.boot === "kernel") {
@@ -2068,33 +2074,7 @@
         const shareBtn = body.querySelector("#share");
         if (shareBtn) shareBtn.onclick = async () => {
           status._hold = nowMs() + 15000;   // keep our messages visible; the serial mirror won't overwrite them
-          if (qemuFs) {   // 64-bit: sync Module.FS "/share" <-> the Bootbox folder
-            shareBtn.disabled = true; status.textContent = "Syncing /share with the Bootbox folder…";
-            let inN = 0, outN = 0;
-            try {                                  // OUT: guest /share -> Bootbox folder (Files app)
-              for (const n of (qemuFs.list() || [])) {
-                if (!n || n[0] === "." || _pushedToVM.has(n)) continue;
-                try { const b = qemuFs.read(n); if (b && b.length && (await fetch("/save/" + encodeURIComponent(n), { method: "POST", body: b })).ok) outN++; } catch (e) {}
-              }
-            } catch (e) {}
-            try {                                  // IN: Bootbox folder -> guest /share
-              const imports = (window.Bridge && await Bridge.call("binary", "list")) || [];
-              for (const n of imports) {
-                if (!n || _pushedToVM.has(n) || /\.(img|iso|gz|bin|wasm|part)$/i.test(n)) continue;
-                try {
-                  const resp = await fetch(resolveVmres("vmres://iso/" + n));
-                  if (!resp.ok) continue;
-                  const buf = new Uint8Array(await resp.arrayBuffer());
-                  if (buf.length > 64 * 1024 * 1024) continue;
-                  if (qemuFs.write(n, buf)) { _pushedToVM.add(n); inN++; }
-                } catch (e) {}
-              }
-            } catch (e) {}
-            shareBtn.disabled = false;
-            status.textContent = "Shared " + inN + " in / pulled " + outN + " out (guest /share ↔ Bootbox folder).";
-            flashBtn(shareBtn, "✓ " + inN + " in / " + outN + " out", true);
-            return;
-          }
+          if (share) { share.panel(body.querySelector("#screen_container")); return; }   // 64-bit
           if (!emu || !emu.create_file || !emu.fs9p || typeof emu.fs9p.read_dir !== "function") { status.textContent = "Start the VM first to share files."; flashBtn(shareBtn, "start VM first", false); return; }
           shareBtn.disabled = true; status.textContent = "Syncing files with the VM…";
           let inN = 0, outN = 0;
@@ -2128,7 +2108,15 @@
         };
         const exitBtn = body.querySelector("#exit");
         if (exitBtn) {
-          if (args.onExit) exitBtn.onclick = () => { try { emu && emu.stop && emu.stop(); } catch (e) {} args.onExit(); };
+          if (args.onExit) exitBtn.onclick = async () => {
+            if (exitBtn.disabled) return;
+            if (share) {   // the guest's disk goes away with it: save what was made in it first
+              exitBtn.disabled = true; exitBtn.textContent = "Saving files…";
+              try { await share.flush(9000); } catch (e) {}
+              share.stop(); share = null;
+            }
+            try { emu && emu.stop && emu.stop(); } catch (e) {} args.onExit();
+          };
           else { const sp = exitBtn.nextElementSibling; if (sp && sp.classList.contains("sep")) sp.remove(); exitBtn.remove(); }   // windowed mode has the title-bar close button
         }
 
@@ -2387,6 +2375,7 @@
             if (k === "kbd") return focusKbd();
             if (k === "osk") { if (toggleOsk) toggleOsk(); return; }
             if (k === "zoom") { nextZoom(); return; }
+            if (k === "files") { if (share) share.panel(body.querySelector("#screen_container")); return; }
             if (k === "full") { root.classList.toggle("full"); b.classList.toggle("on2", !root.classList.contains("full")); refit(); return; }
             if (k === "ctrl") return setCtrl(!ctrlOn);
             if (qemuTerm) {                                    // 64-bit

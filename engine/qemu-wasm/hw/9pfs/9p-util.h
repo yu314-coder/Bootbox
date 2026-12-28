@@ -15,7 +15,11 @@
 
 #include "qemu/error-report.h"
 
-#ifdef O_PATH
+/*
+ * Emscripten has O_PATH, but chmod("/proc/self/fd/N") - what O_PATH needs to
+ * change a mode - fails with EPERM there, and every create ends with one.
+ */
+#if defined(O_PATH) && !defined(EMSCRIPTEN)
 #define O_PATH_9P_UTIL O_PATH
 #else
 #define O_PATH_9P_UTIL 0
@@ -62,7 +66,57 @@ static inline uint64_t host_dev_to_dotl_dev(dev_t dev)
 
 /* Translates errno from host -> Linux if needed */
 static inline int errno_to_dotl(int err) {
-#if defined(CONFIG_LINUX) || defined(EMSCRIPTEN)
+#if defined(EMSCRIPTEN)
+    /*
+     * Emscripten numbers its errors after WASI (ENOENT = 44, EEXIST = 20...).
+     * Sent as they are, the guest does not know them: the look-up before
+     * every create answered 44 instead of "no such file", so nothing could
+     * be created in a shared folder.
+     */
+    switch (err) {
+    case E2BIG: return 7;
+    case EACCES: return 13;
+    case EAGAIN: return 11;
+    case EBADF: return 9;
+    case EBUSY: return 16;
+    case EDQUOT: return 122;
+    case EEXIST: return 17;
+    case EFAULT: return 14;
+    case EFBIG: return 27;
+    case EINTR: return 4;
+    case EINVAL: return 22;
+    case EIO: return 5;
+    case EISDIR: return 21;
+    case ELOOP: return 40;
+    case EMFILE: return 24;
+    case EMLINK: return 31;
+    case EMSGSIZE: return 90;
+    case ENAMETOOLONG: return 36;
+    case ENFILE: return 23;
+    case ENODATA: return 61;
+    case ENODEV: return 19;
+    case ENOENT: return 2;
+    case ENOLCK: return 37;
+    case ENOMEM: return 12;
+    case ENOSPC: return 28;
+    case ENOSYS: return 38;
+    case ENOTDIR: return 20;
+    case ENOTEMPTY: return 39;
+    case ENOTSUP: return 95;
+    case ENXIO: return 6;
+    case EOVERFLOW: return 75;
+    case EPERM: return 1;
+    case EPIPE: return 32;
+    case ERANGE: return 34;
+    case EROFS: return 30;
+    case ESPIPE: return 29;
+    case ESRCH: return 3;
+    case ESTALE: return 116;
+    case ETXTBSY: return 26;
+    case EXDEV: return 18;
+    default: return 5; /* EIO */
+    }
+#elif defined(CONFIG_LINUX)
     /* nothing to translate (Linux -> Linux) */
 #elif defined(CONFIG_DARWIN)
     /*

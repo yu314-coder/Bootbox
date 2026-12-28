@@ -14,6 +14,8 @@ final class BinaryBridge {
         switch action {
         case "list":
             respond(true, Self.importNames())
+        case "sharedList":   // the Shared folder (vendor/qemu/fileshare.js)
+            DispatchQueue.global(qos: .utility).async { respond(true, VMStorage.listShared()) }
         case "download":
             // Fetch a distro/ISO into the imports store (Bootbox BIOS first-boot
             // download). Fire-and-forget: reply immediately, then drive the guest

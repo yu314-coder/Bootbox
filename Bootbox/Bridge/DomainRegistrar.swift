@@ -46,6 +46,18 @@ enum DomainRegistrar {
         }
     }
 
+    /// A file changed in the Shared folder: have the Files app re-read the folders on its path.
+    static func signalShared(_ rel: String) {
+        guard let mgr = NSFileProviderManager(for: domain) else { return }
+        mgr.signalEnumerator(for: .rootContainer) { _ in }
+        var dir = "Shared"
+        mgr.signalEnumerator(for: NSFileProviderItemIdentifier(dir)) { _ in }
+        for part in rel.split(separator: "/").dropLast() {
+            dir += "/" + part
+            mgr.signalEnumerator(for: NSFileProviderItemIdentifier(dir)) { _ in }
+        }
+    }
+
     /// Tell the Files app to re-enumerate after the app adds/changes a file in the shared imports
     /// folder (downloads, gunzip, imports). Without this the Files app keeps showing the enumeration
     /// it cached when the folder was empty.

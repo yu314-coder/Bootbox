@@ -87,6 +87,8 @@ final class LocalServer {
         rel = rel.removingPercentEncoding ?? rel
         while rel.hasPrefix("/") { rel.removeFirst() }
         if rel.isEmpty { rel = "index.html" }
+        // Shared folder (files exchanged with the guests); see also handleShared
+        if rel.hasPrefix("shared/") { return VMStorage.sharedURL(String(rel.dropFirst(7))) }
         guard !rel.contains("..") else { return nil }
         // VM resources (imported ISOs / disks / snapshots) — resolve across all stores.
         if rel.hasPrefix("ISOs/") || rel.hasPrefix("vmres/") {
@@ -152,6 +154,7 @@ final class LocalServer {
         let parts = reqLine.split(separator: " ")
         guard parts.count >= 2 else { conn.cancel(); return }
         let path = String(parts[1])
+        if path.hasPrefix("/shared/"), !Self.fromApp(lines) { conn.cancel(); return }
         var rangeHeader: String?
         for l in lines.dropFirst() where l.lowercased().hasPrefix("range:") {
             rangeHeader = String(l.dropFirst(6)).trimmingCharacters(in: .whitespaces)
@@ -251,6 +254,10 @@ final class LocalServer {
         let parts = reqLine.split(separator: " ")
         guard parts.count >= 2 else { conn.cancel(); return }
         var path = String(parts[1])
+        if path.hasPrefix("/shared/") {
+            guard Self.fromApp(lines) else { conn.cancel(); return }
+            handleShared(conn, target: path, lines: lines, initialBody: initialBody); return
+        }
         if let q = path.firstIndex(of: "?") { path = String(path[path.startIndex..<q]) }
         path = path.removingPercentEncoding ?? path
         guard path.hasPrefix("/save/") else {
@@ -290,6 +297,72 @@ final class LocalServer {
             }
         }
         recvMore()
+    }
+
+    /// The Shared folder holds personal files. The app's own page sends this header; a web page in another
+    /// browser cannot (it needs a CORS permission this server never gives).
+    private static func fromApp(_ lines: [String]) -> Bool {
+        lines.contains { $0.lowercased().hasPrefix("x-bootbox:") }
+    }
+
+    /// `POST /shared/<path>?off=N[&last=1][&mtime=ms]`: one piece of a file for the Shared folder. The pieces
+    /// collect in `<path>.part`; the last one puts the finished file in place, so the Files app and the
+    /// guests never see half a file, and a big file never has to be in memory at once.
+    private func handleShared(_ conn: NWConnection, target: String, lines: [String], initialBody: Data) {
+        let fm = FileManager.default
+        func answer(_ status: String) {
+            let b = Data(status.utf8)
+            send(conn, head: "HTTP/1.1 \(status)\r\nContent-Length: \(b.count)\r\nConnection: close\r\n\r\n", body: b, close: true)
+        }
+        let comps = target.split(separator: "?", maxSplits: 1).map(String.init)
+        var query: [String: UInt64] = [:]
+        if comps.count > 1 {
+            for kv in comps[1].split(separator: "&") {
+                let p = kv.split(separator: "=", maxSplits: 1)
+                if p.count == 2, let v = UInt64(p[1]) { query[String(p[0])] = v }
+            }
+        }
+        let rel = String(comps[0].dropFirst(8)).removingPercentEncoding ?? ""
+        guard let dest = VMStorage.sharedURL(rel) else { answer("403 Forbidden"); return }
+        var length = 0
+        for l in lines where l.lowercased().hasPrefix("content-length:") {
+            length = Int(l.dropFirst(15).trimmingCharacters(in: .whitespaces)) ?? 0
+        }
+        let off = query["off"] ?? 0
+        let tmp = dest.deletingLastPathComponent().appendingPathComponent("." + dest.lastPathComponent + ".part")
+        do {
+            try fm.createDirectory(at: dest.deletingLastPathComponent(), withIntermediateDirectories: true)
+            if off == 0 { try? fm.removeItem(at: tmp); fm.createFile(atPath: tmp.path, contents: nil) }
+            let fh = try FileHandle(forWritingTo: tmp)
+            guard try fh.seekToEnd() == off else { try? fh.close(); answer("409 Conflict"); return }
+            var written = 0
+            let fail: () -> Void = { try? fh.close(); try? fm.removeItem(at: tmp) }
+            func take(_ d: Data) -> Bool {
+                do { try fh.write(contentsOf: d); written += d.count; return true } catch { return false }
+            }
+            func finish() {
+                try? fh.close()
+                guard query["last"] == 1 else { answer("200 OK"); return }
+                var isDir: ObjCBool = false
+                if fm.fileExists(atPath: dest.path, isDirectory: &isDir), isDir.boolValue { try? fm.removeItem(at: tmp); answer("409 Conflict"); return }
+                if let ms = query["mtime"] {
+                    try? fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: Double(ms) / 1000)], ofItemAtPath: tmp.path)
+                }
+                guard rename(tmp.path, dest.path) == 0 else { try? fm.removeItem(at: tmp); answer("500 Failed"); return }
+                DomainRegistrar.signalShared(rel)
+                answer("200 OK")
+            }
+            func more() {
+                if written >= length { finish(); return }
+                conn.receive(minimumIncompleteLength: 1, maximumLength: 256 * 1024) { data, _, done, err in
+                    if let d = data, !d.isEmpty, !take(d) { fail(); answer("507 Insufficient Storage"); return }
+                    if written < length && (done || err != nil) { fail(); conn.cancel(); return }
+                    more()
+                }
+            }
+            if !initialBody.isEmpty, !take(initialBody) { fail(); answer("507 Insufficient Storage"); return }
+            more()
+        } catch { answer("500 Failed") }
     }
 
     private func send(_ conn: NWConnection, head: String, body: Data, close: Bool) {
