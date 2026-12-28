@@ -67,10 +67,6 @@
     });
     return { keep, dropped };
   }
-  // The emulator's crash fallback ("safety ladder", emulator.js SAFE_LEVELS): what each level turns off.
-  const SAFE_NAMES = ["full speed", "classic interpreter", "no block chaining", "no SIMD inlining",
-    "no SIMD / register locals / bulk copies", "minimal engine, fixed memory", "interpreter only (very slow)"];
-
   const CFG = "/Apps/.bios.json";
   const readCfg = () => { try { return JSON.parse(VFS.read(CFG) || "{}"); } catch (e) { return {}; } };
   const writeCfg = (o) => { try { VFS.write(CFG, JSON.stringify(Object.assign(readCfg(), o))); } catch (e) {} };
@@ -672,9 +668,7 @@
     s.isaChoice = ["all", "std", "custom"].includes(s.isaMode) ? s.isaMode
       : !s.cpuFeatures.length ? "std" : ALL_CPU_FEATURES.every(f => s.cpuFeatures.includes(f)) ? "all" : "custom";
     const ecNow = emuCfg();
-    const safeLevel = () => resetSafe ? 0 : Math.min(SAFE_NAMES.length - 1, Math.max(0, +((emuCfg().q64safe6 || {}).level) || 0));
     s.interp = ecNow.interp2 === "classic" ? "classic" : "fast";
-    let resetSafe = false;
     // Reflect the emulator's actual internet + resume state (it stores these in its own config).
     try { const ec = emuCfg(); s.netInternet = (ec.netRelay !== "off"); s.resumeState = (ec.resumeState !== false); if (+ec.cores64) s.cores = +ec.cores64; s.pcCores = Math.max(1, Math.min(8, +ec.pcCores || 1)); s.gpuOn = ec.gpu !== "off"; } catch (e) {}
     // Reflect the real background-grace setting (lives in native UserDefaults, not the JS config).
@@ -756,7 +750,7 @@
     }
     function isRecommended() {
       const r = recommended();
-      return s.cores === r.cores && s.ram <= r.ram && s.isaChoice === "all" && s.interp === r.interp && s.jitPreset === r.jitPreset && !safeLevel();
+      return s.cores === r.cores && s.ram <= r.ram && s.isaChoice === "all" && s.interp === r.interp && s.jitPreset === r.jitPreset;
     }
 
     function fields() {
@@ -765,8 +759,8 @@
         return [
           { t: "sep", label: "Quick Setup" },
           { t: "action", label: inUse ? "Recommended Settings ✓" : "Use Recommended Settings", act: "recommend", icon: "gear",
-            sub: (inUse ? "in use: " : "") + rec.cores + " cores · all instructions · fast engine" + (safeLevel() ? " · engine reset" : ""),
-            help: "One tap to the settings measured fastest here: " + rec.cores + " CPU cores (" + (dev && dev.perfCores ? "this " + devWord() + "'s " + dev.perfCores + " performance cores" : "a safe number for any device") + "), every x86 instruction set, the Fast interpreter, compile threshold 10000 and automatic RAM" + (safeLevel() ? ", and the engine back at full speed after an earlier crash" : "") + ". Your network, power and boot choices are kept. Save & Exit to apply." },
+            sub: (inUse ? "in use: " : "") + rec.cores + " cores · all instructions · fast engine",
+            help: "One tap to the settings measured fastest here: " + rec.cores + " CPU cores (" + (dev && dev.perfCores ? "this " + devWord() + "'s " + dev.perfCores + " performance cores" : "a safe number for any device") + "), every x86 instruction set, the Fast interpreter, compile threshold 10000 and automatic RAM" + ". Your network, power and boot choices are kept. Save & Exit to apply." },
           coresField(),
           isaField(),
           ...(s.isaChoice === "custom" ? [{ t: "action", label: "Choose Instructions…", act: "tab:1",
@@ -779,7 +773,7 @@
           { t: "sep", label: "Virtual Processor" },
           { t: "info", label: "CPU", value: s.isaChoice === "all" ? "x86-64 · all instructions (AVX2, FMA, AES, SHA…)" : s.isaChoice === "std" ? "x86-64 · standard (SSE3)"
             : "x86-64 · " + (s.cpuFeatures.length ? CPU_FEATURES.filter(x => s.cpuFeatures.includes(x.f)).map(x => x.label).join(" · ") : "SSE3") },
-          { t: "info", label: "Engine", value: SAFE_NAMES[safeLevel()] + (safeLevel() ? " (after a crash)" : "") },
+          { t: "info", label: "Engine", value: s.interp === "classic" ? "classic interpreter" : "full speed" },
           { t: "sep", label: "This Device" },
           { t: "info", label: "Model", value: dev ? (dev.model + " · " + (dev.model === "iPad" ? "iPadOS " : "iOS ") + dev.osVersion) : (navigator.platform || "—") },
           { t: "info", label: "CPU cores", value: dev ? (dev.perfCores ? dev.cores + " (" + dev.perfCores + " performance + " + dev.effCores + " efficiency)" : String(dev.cores)) : String(navigator.hardwareConcurrency || "—") },
@@ -790,7 +784,6 @@
         ];
       }
       if (tab === 1) {
-        const lvl = safeLevel();
         return [
           { t: "sep", label: "Processor" },
           coresField(),
@@ -812,9 +805,6 @@
             help: "How often a block of guest code runs (interpreted) before it is translated to WebAssembly. 10000 (default) measured fastest on WebKit; 3000 compiles more (more WebKit compile work, more memory); 30000 interprets longer. Applies on the next boot." },
           { t: "toggle", label: "GPU Acceleration", sub: "Linux (Desktop): OpenGL on the iPad's GPU", key: "gpuOn",
             help: "On (default): OpenGL programs in Linux (Desktop) — glmark2, the GPU benchmark, 3D apps — draw on the iPad's GPU through the Bootbox GPU bridge (WebGL), and the emulated CPU only prepares the commands. It also carries the desktop's direct display (desktop v21): the screen is read straight from the emulator's memory and the pointer and keys go to a virtual tablet and keyboard, with no VNC server in Linux. Off: everything is drawn by Mesa's software renderer (llvmpipe) on the emulated CPU and the desktop is shown over VNC, as before. If WebGL is not available, Linux uses the software renderer by itself. One OpenGL program uses the GPU at a time; a second one opened at the same time draws in software. Applies on the next boot." },
-          { t: "info", label: "Engine Level", value: SAFE_NAMES[lvl] + (lvl ? " — set after a crash" : "") },
-          ...(lvl ? [{ t: "action", label: "Reset Engine to Full Speed", act: "resetsafe",
-            help: "When a 64-bit system crashes the page early in its boot, Bootbox turns off engine features one step at a time on the next boots and keeps the first level that runs — it never steps back up by itself. If a crash came from something else (too many cores or too much RAM for this device), the guest stays slow for nothing. Reset to try full speed again." }] : []),
           { t: "sep", label: "Linux Kernel" },
           { t: "note", text: "Linux (Desktop) and Linux (Terminal) boot a real Linux 6.1 kernel. These options change its command line for the next boot — like editing a GRUB entry. Android and the Windows images don't use them. If a boot goes wrong, switch them back here (or clear the extra parameters) and boot again." },
           { t: "toggle", label: "CPU Vulnerability Mitigations", sub: "Spectre / Meltdown workarounds inside the guest", key: "__mit", value: !s.mitigationsOff,
@@ -892,7 +882,7 @@
     bootBtnS.onclick = () => doAction("boot:" + prefSys.id);
     // unsaved-changes marker: the settings as they were when Setup opened (or after the async reads)
     const snap = () => JSON.stringify([s.ram, s.cores, s.pcCores, s.bootOrder, s.netInternet, s.resumeState, s.bgRun, s.cpuFeatures, s.isaChoice,
-      s.verboseBoot, s.autoBoot, s.defaultBoot, s.interp, s.jitPreset, s.mitigationsOff, String(s.kernelExtra || "").trim(), resetSafe]);
+      s.verboseBoot, s.autoBoot, s.defaultBoot, s.interp, s.jitPreset, s.mitigationsOff, String(s.kernelExtra || "").trim()]);
     let base = null;
     const dirty = () => base !== null && snap() !== base;
 
@@ -1035,9 +1025,8 @@
         ec.cores64 = clamp(+s.cores || 2, 1, 8);   // the same setting as the emulator toolbar's cores menu
         ec.pcCores = clamp(+s.pcCores || 1, 1, 8);   // your own images: 2+ = a PC on the multi-core engine (emulator.js pcGuest)
         if (s.gpuOn === false) ec.gpu = "off"; else delete ec.gpu;   // read by emulator.js (desktop: -device bbgpu)
-        // the interpreter is the toolbar's setting too; a new pick restarts the crash fallback, as there
-        if ((ec.interp2 === "classic" ? "classic" : "fast") !== s.interp) { ec.interp2 = s.interp; ec.q64safe6 = { level: 0 }; }
-        if (resetSafe) ec.q64safe6 = { level: 0 };
+        // the interpreter is the toolbar's setting too
+        if ((ec.interp2 === "classic" ? "classic" : "fast") !== s.interp) ec.interp2 = s.interp;
         VFS.write("/Apps/.emulator.json", JSON.stringify(ec));
       } catch (e) {}
     }
@@ -1077,15 +1066,8 @@
       else if (act && act.indexOf("tab:") === 0) { tab = +act.slice(4) || 0; foc = 0; disarm(); paint(); panelEl.scrollTop = 0; }
       else if (act === "recommend") {
         Object.assign(s, recommended(), { cpuFeatures: ALL_CPU_FEATURES.slice() });
-        if (safeLevel()) resetSafe = true;
         paint();
         setHelp({ label: "Recommended settings set", help: "Save & Exit (or Save & Boot) to use them." });
-      }
-      else if (act === "resetsafe") {
-        resetSafe = true;
-        try { const ec = emuCfg(); ec.q64safe6 = { level: 0 }; VFS.write("/Apps/.emulator.json", JSON.stringify(ec)); } catch (e) {}
-        foc = 0; paint();
-        setHelp({ label: "Engine reset", help: "The next 64-bit boot runs at full speed again. If that boot crashes the page, Bootbox steps down once more by itself." });
       }
       else if (act === "diag") { if (onDevice()) showDiag(); else setHelp({ label: "File-sync diagnostics", help: "Available in the app on your iPad." }); }
       else if (act === "fpreset") {

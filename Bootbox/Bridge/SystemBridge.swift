@@ -24,12 +24,10 @@ final class SystemBridge: NSObject {
                 "perfCores": Self.sysctlInt("hw.perflevel0.logicalcpu"),
                 "effCores": Self.sysctlInt("hw.perflevel1.logicalcpu")
             ])
-        case "takeLastCrash":
-            // When the previous page's process died (0 = it didn't); cleared once read.
-            let d = UserDefaults.standard
-            let at = d.double(forKey: "BootboxLastPageCrash"), code = d.integer(forKey: "BootboxLastPageCrashCode")
-            d.removeObject(forKey: "BootboxLastPageCrash")
-            respond(true, ["at": at, "code": code])
+        case "guestState":
+            // Which 64-bit guest runs and how far it got; the stop screen reports it if the page dies.
+            GuestState.update(name: payload["name"] as? String ?? "?", phase: payload["phase"] as? String ?? "?")
+            respond(true, true)
         case "power":
             // Low Power Mode and heat both cap the CPU clock - the emulator's speed follows directly
             // (the toolbar's speed badge says so instead of the user guessing). thermal: 0 nominal,
@@ -177,6 +175,26 @@ final class SystemBridge: NSObject {
                                "width": image.size.width, "height": image.size.height])
             }
         }
+    }
+}
+
+/// The 64-bit guest the page is running, for the stop screen and the log when the page's process dies.
+enum GuestState {
+    private static var name = "", phase = "", started = Date(), phaseSince = Date()
+    static var memoryWarnings = 0
+    static func update(name: String, phase: String) {
+        if phase == "starting" { started = Date(); memoryWarnings = 0 }
+        self.name = name; self.phase = phase; phaseSince = Date()
+        BootLog.native("guest \(name): \(phase)")
+    }
+    static func reset() { name = "" }
+    static var summary: String {
+        guard !name.isEmpty else { return "No 64-bit guest was running." }
+        let total = Int(Date().timeIntervalSince(started)), inPhase = Int(Date().timeIntervalSince(phaseSince))
+        let limit = MemoryProbe.limitMB.map { "\($0) MB" } ?? "not measured"
+        return (phase == "running" ? "\(name) stopped \(inPhase) s after its screen opened (\(total) s after the start)."
+                                   : "\(name) stopped \(total) s after the start (last step: \(phase)).")
+            + "\nMemory warnings from iOS: \(memoryWarnings) · measured page limit: \(limit) · device memory: \(ProcessInfo.processInfo.physicalMemory >> 20) MB"
     }
 }
 

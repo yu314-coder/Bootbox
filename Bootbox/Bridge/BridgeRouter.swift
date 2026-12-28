@@ -35,6 +35,7 @@ final class BridgeRouter: NSObject, WKScriptMessageHandler, UIGestureRecognizerD
                                                name: HostEvents.notification, object: nil)
         let nc = NotificationCenter.default
         nc.addObserver(forName: UIApplication.didReceiveMemoryWarningNotification, object: nil, queue: .main) { _ in
+            GuestState.memoryWarnings += 1
             BootLog.native("memory warning (app footprint \(Self.footprintMB()) MB)")
         }
         nc.addObserver(forName: UIApplication.didEnterBackgroundNotification, object: nil, queue: .main) { _ in
@@ -75,9 +76,7 @@ final class BridgeRouter: NSObject, WKScriptMessageHandler, UIGestureRecognizerD
         default: why = "WebKit reason code \(reasonCode)"
         }
         BootLog.native("WebContent process terminated: \(why) (code \(reasonCode), app footprint \(Self.footprintMB()) MB)")
-        // The next page reads this (system "takeLastCrash") to step a 64-bit guest down to safer engine settings.
-        UserDefaults.standard.set(Date().timeIntervalSince1970, forKey: "BootboxLastPageCrash")
-        UserDefaults.standard.set(reasonCode, forKey: "BootboxLastPageCrashCode")
+        BootLog.native(GuestState.summary)
         DispatchQueue.main.async { [weak self] in self?.onPageDied?(why) }
     }
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

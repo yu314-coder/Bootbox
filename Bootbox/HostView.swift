@@ -62,9 +62,10 @@ final class KeyCaptureViewController: UIViewController {
         let title = UILabel(), body = UILabel(), button = UIButton(type: .system)
         title.text = "The emulator stopped"
         title.font = .boldSystemFont(ofSize: 24); title.textColor = .white
-        body.text = "iPadOS ended the emulator page: \(why). The guest was not saved.\n" +
-            "Restart and boot it again: a 64-bit guest automatically tries safer engine settings next time.\n" +
-            "Details are in Documents/Logs/bootbox.log."
+        let system = UIDevice.current.userInterfaceIdiom == .pad ? "iPadOS" : "iOS"
+        body.text = "\(system) ended the emulator page: \(why). The guest was not saved.\n\n" + GuestState.summary +
+            "\n\nThe log is in Files › Bootbox › Logs › bootbox.log."
+        GuestState.reset()
         body.font = .systemFont(ofSize: 16); body.textColor = UIColor(white: 0.8, alpha: 1)
         body.numberOfLines = 0; body.textAlignment = .center
         button.setTitle("Restart Bootbox", for: .normal)
@@ -73,7 +74,17 @@ final class KeyCaptureViewController: UIViewController {
             self?.diedView?.removeFromSuperview(); self?.diedView = nil
             restart()
         }, for: .touchUpInside)
-        let stack = UIStackView(arrangedSubviews: [title, body, button])
+        let share = UIButton(type: .system)
+        share.setTitle("Share Log…", for: .normal)
+        share.titleLabel?.font = .systemFont(ofSize: 17)
+        share.addAction(UIAction { [weak self, weak share] _ in
+            guard let self, let share else { return }
+            let sheet = UIActivityViewController(activityItems: [BootLog.url], applicationActivities: nil)
+            sheet.popoverPresentationController?.sourceView = share   // (required on iPad)
+            sheet.popoverPresentationController?.sourceRect = share.bounds
+            self.present(sheet, animated: true)
+        }, for: .touchUpInside)
+        let stack = UIStackView(arrangedSubviews: [title, body, button, share])
         stack.axis = .vertical; stack.spacing = 18; stack.alignment = .center
         stack.translatesAutoresizingMaskIntoConstraints = false
         v.addSubview(stack)

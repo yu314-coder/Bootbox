@@ -43,7 +43,6 @@
       // (CoreMark 3000 -> 2080, sysbench 311 -> 200). regtier (build 36): regions are shared too and only
       // built around blocks that stay very hot after compiling alone - CoreMark 2735, sysbench 277 / 644,
       // CPU-Z six times 10.7-12.6 / 28-32 (regions for every hot block: 2 passes; regtier 20000: 5).
-      // Full speed only - a step down the safety ladder drops share.
       base: "vendor/qemu-aload/", url: "", ram: 1536, tune: { max: 40000, tsc: 1, lazywasm: 1, share: 1, gcmem: 300, regtier: 200000 }, fastTci: true,
       pack: { key: "linux-terminal", v: 5, api: [1, 1] },   // guest updates: see PACK_INDEX_URL below
       cpuModelId: "Bootbox x86-64 (emulated in WebAssembly)" },   // CPU-Z "Specification" (run.js)
@@ -1542,7 +1541,7 @@
         if (+coresSel.value < (initialGuest.minCores || 1)) coresSel.value = String(initialGuest.minCores || 1);
         interpSel.value = cfg().interp2 === "classic" ? "classic" : "fast";
         interpSel.addEventListener("change", () => {
-          setCfg({ interp2: interpSel.value, q64safe6: { level: 0 } });   // a manual pick restarts the safety ladder
+          setCfg({ interp2: interpSel.value });
           try { status.textContent = "Interpreter set to " + (interpSel.value === "fast" ? "Fast" : "Classic") + " — applies on the next boot (press ⏻ Start to reboot)."; } catch (e) {}
         });
         // While a 64-bit guest runs, a different choice here only applies on the next boot: say so in the
@@ -1866,7 +1865,7 @@
                 console.log("[mem] a page may use ~" + lim + " MB here (" + (ml.how || "?") + ")");
                 const fit = Math.floor((lim - 1000) / 128) * 128;
                 if (g.android) {
-                  if (lim < 2400) memNote = " Heads-up: Android needs about 2.4 GB, and this device lets a page use about " + lim + " MB — iPadOS may stop it.";
+                  if (lim < 1900) memNote = " Heads-up: Android needs about 1.9 GB, and this device lets a page use about " + lim + " MB — iOS may stop it.";
                 } else if (fit < ramMB) {
                   ramMB = Math.max(512, fit);
                   memNote = " Guest RAM set to " + ramMB + " MB to fit this device (a page may use ~" + lim + " MB).";
@@ -1874,91 +1873,34 @@
               }
             } catch (e) {}
             if (memNote) { try { console.log("[mem]" + memNote); status.textContent += memNote; } catch (e) {} }
-            // Device-compatibility ladder. On the iPad (TestFlight 87-89) the page's process crashed the
-            // moment a resumed/booted guest started executing, though the same engine runs in the iOS
-            // simulator and in macOS WebKit: some engine feature trips the device's WebKit. Each time a
-            // 64-bit boot's page crashes before it has run 75 s, the next boot turns one more of the
-            // newer features off; the first level that runs is kept (and logged).
-            // q64safe2 (build 93): level 0 on the iPad = NESTED TB chaining (chain=2: call_indirect +
-            // return, no wasm tail calls - the tail-call form killed the page on iPadOS 27.2, TestFlight
-            // 90). New key so a device parked on the old ladder's "no tail calls" level tries it once;
-            // if it crashes too, the next boot steps down to "no TB chaining" = the build 91 setup.
-            // q64safe3 (build 104): a new top level - the fast hot-loop interpreter (fasttci) on the Linux
-            // guests. If its first boots crash the page, the ladder steps down to the classic interpreter.
-            // Off by default since build 105: on the iPad (Build 104) Fast gave the same CPU-Z single-core
-            // (7.44 vs 7.40) but multi-core 8.37 vs 13.20 Classic - WebKit runs four threads of the hot loop
-            // worse than the classic interpreter. Kept as an opt-in (toolbar selector).
-            // Default again since build 112 (new key interp2, so a Classic picked back then is not kept):
-            // in macOS WebKit (Terminal CPU-Z, Build 111 engine, interleaved) Fast ran 12.0-12.7 / 29-31 in
-            // 3 of 3 runs (~90 s per job); Classic 11.6 / 33.4 once and 2.5-3.7 / 4-7.5 in the other two
-            // (390-500 s) - WebKit sometimes never gets the big instrumented interpreter fast.
-            // q64safe4 (build 107): lazy modules (lazywasm, Linux guests) are part of "full speed"; the
-            // first step down keeps a module with every block again (the build 106 engine behaviour).
-            // q64safe5 (build 109): the first step down also turns off the engine's sticky TB split at
-            // mid-block device I/O (split=0).
-            // q64safe6 (build 112): level 0 has the Fast interpreter by default - a device parked lower
-            // tries it once.
-            // hammock (1.1 engine): a short forward jump no longer ends a block. Correct (native QEMU and
-            // wasm difftest, fpcheck, web benchmark identical; the blank first browser page happens with
-            // it off too). Off until version 1.3: WebKit gained nothing from it with the 1.1 engine. With
-            // regions and lddeopt it does - Mac WebKit, Linux (Desktop), 4 cores, off and on alternating:
-            // sysbench 519 -> 682 events/s (4 threads 1708 -> 2201), CPU-Z 19.25 / 49.8 -> 19.84 / 51.9 as
-            // the average of ten passes each (no pass slower than the rest), 7-Zip and glmark2 unchanged.
-            // x86 guests only. On at full speed; every step down the ladder pins it off.
-            // 1.1 engine, on by default: bulk REP MOVS/STOS (one helper call per page instead of a block exit
-            // per element: Terminal glmark2 30 -> 53) and SSE integer/convert ops as wasm SIMD. The SIMD
-            // inlining goes off with the float inlining (level 3), bulk string ops one level lower.
-            // Build 14 engine, on by default: a guest process switch keeps the kernel's global TLB entries
-            // (x86 CR4.PGE semantics; stock QEMU flushes everything) - Mac desktop harness: fork/exec loop
-            // -36%, Python start -23%, pipes -21%, xterm start -14%. Every step down turns it off (gflush=0).
+            // Every 64-bit boot uses the fastest engine settings. (Earlier versions stepped down through slower
+            // ones after a page crash. That hid the crash and did not cure it: a page that runs out of memory
+            // is not helped by a slower interpreter.) A crash is reported on the stop screen and in the log.
+            // Fast interpreter (fasttci): in macOS WebKit Classic is 3-4x slower in two of three CPU-Z runs,
+            // because WebKit sometimes never optimizes it. Classic stays a manual choice (toolbar, UEFI Setup).
+            // region/indreg: a hot block and up to 8 blocks it leads to compile into one function; lddeopt: see
+            // run.js. Mac WebKit: CPU-Z 12.8 / 34 -> 15.6 / 36, Android CoreMark 2550 -> 3200-3300.
+            // hammock (x86 only): a short forward jump does not end a block: sysbench 519 -> 682 events/s.
             const fastTci = !!g.fastTci && cfg().interp2 !== "classic";
-            const SAFE_LEVELS = [
-              // Build 26 engine: regions (region=4) - a hot block and the blocks it jumps to compile into one
-              // function. Mac WebKit, same engine with and without: CoreMark ARM64 ~1700 -> ~2400, x86-64
-              // ~635 -> ~930; Android, 6 cold app launches 135 -> 96 s. Full speed only: every step down has it off.
-              // Build 37 engine: lddeopt (see run.js), regions of up to 8 blocks that also take in where returns
-              // and other indirect jumps last went (indreg 4). Mac WebKit, same moment: CPU-Z 12.8 / 34 -> 15.6 / 36
-              // by the third pass (six passes hold), Android CoreMark 2550 -> 3200-3300.
-              // UEFI Setup > Advanced > Engine Tuning = "Build 36" keeps the earlier tuning, to compare on a device.
-              { name: "full speed", tune: Object.assign({ region: 8, indreg: 4, lddeopt: 1, hammock: 1 }, fastTci ? { fasttci: 1 } : {}) },
-              { name: "classic interpreter, modules stored with every block", tune: { lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
-              { name: "no TB chaining", tune: { chain: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
-              { name: "no TB chaining, no SIMD float/integer inlining", tune: { chain: 0, fpinline: 0, simdinline: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
-              { name: "no chaining/SIMD inlining/register locals/bulk string ops", tune: { chain: 0, fpinline: 0, simdinline: 0, repbulk: 0, regloc: 0, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 } },
-              { name: "the above + fixed-size memory, fewer compiled blocks", tune: { chain: 0, fpinline: 0, simdinline: 0, repbulk: 0, regloc: 0, max: 8000, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 }, presize: true },
-              { name: "interpreter only (slow)", tune: { chain: 0, fpinline: 0, simdinline: 0, repbulk: 0, regloc: 0, max: 8000, jit: 1000000000, lazywasm: 0, split: 0, hammock: 0, gflush: 0, indreg: 0, softsvc: 0 }, presize: true },
-            ];
-            let safe = cfg().q64safe6 || { level: 0 };
-            try {
-              const lc = (window.Bridge && Bridge.onDevice) ? await Bridge.call("system", "takeLastCrash") : null;
-              console.log("[safe] last page crash " + JSON.stringify(lc) + ", previous boot " + JSON.stringify(safe));
-              if (lc && lc.at && safe.startedAt && lc.at * 1000 > safe.startedAt && !safe.ok) {
-                safe.level = Math.min(SAFE_LEVELS.length - 1, (safe.level || 0) + 1);
-                console.log("[safe] the last 64-bit boot crashed the page (code " + lc.code + ") — stepping down");
-              }
-            } catch (e) {}
-            const level = SAFE_LEVELS[Math.min(SAFE_LEVELS.length - 1, safe.level || 0)];
-            safe = { level: safe.level || 0, startedAt: Date.now(), ok: false };
-            setCfg({ q64safe6: safe });
-            console.log("[safe] engine level " + safe.level + ": " + level.name);
-            if (safe.level) { try { status.textContent += " Safer engine settings: " + level.name + "."; } catch (e) {} }
-            setTimeout(() => {
-              const s2 = cfg().q64safe6 || {};
-              if (s2.startedAt === safe.startedAt) { s2.ok = true; setCfg({ q64safe6: s2 }); console.log("[safe] level " + safe.level + " has run 75 s — keeping it"); }
-            }, 75000);
+            const fullSpeed = Object.assign({ region: 8, indreg: 4, lddeopt: 1, hammock: 1 }, fastTci ? { fasttci: 1 } : {});
+            if (cfg().q64safe6) setCfg({ q64safe6: undefined });   // a device an earlier version had slowed down
+            // The app keeps this for the stop screen: which guest ran, how far it got and for how long.
+            const guestState = (phase) => {
+              try { if (window.Bridge && Bridge.onDevice) Bridge.call("system", "guestState", { name: g.name, phase }).catch(() => {}); } catch (e) {}
+            };
+            guestState("starting");
+            let guestPhase = "";   // the start-up card's current step
+            console.log("[engine] full speed: " + JSON.stringify(fullSpeed));
             // Wasm tail calls (the engine's TB-to-TB chaining) crash the page on the iPad (iPadOS 27.2
-            // WebKit, arm64e) the moment the guest starts running - found by the ladder on the user's
-            // iPad Air M3 (TestFlight 90). On iOS the engine chains with ordinary nested calls instead.
+            // WebKit, arm64e) the moment the guest starts running (iPad Air M3). On iOS the engine chains with ordinary nested calls instead.
             // jit=10000 (build 98): WebKit makes every freshly compiled block pay a costly module compile
             // and start in its own wasm interpreter, so compiling after QEMU's default 1500 runs made
             // first-run code (opening an app, a menu, booting) far slower than in Chrome. Measured in a
             // WKWebView on the Mac (same engine): first terminal 17-23 s -> 5.5 s, panel at boot 78-89 s
             // -> 64-71 s, python3 start 7.1 -> 3.1 s; hot loops unchanged. (jit=300 was catastrophic.)
             const iosBase = (window.Bridge && Bridge.onDevice) ? { chain: 2, jit: 10000 } : {};
-            const userJit = biosJit();   // UEFI Setup's compile threshold (the safety ladder's own settings still win)
-            const tune = Object.assign({}, g.tune || {}, iosBase, userJit ? { jit: userJit } : {}, level.tune || {});
-            if (g.tune && g.tune.max && level.tune && level.tune.max) tune.max = Math.min(g.tune.max, level.tune.max);
-            if (safe.level) { delete tune.share; delete tune.regtier; }
+            const userJit = biosJit();   // UEFI Setup's compile threshold
+            const tune = Object.assign({}, g.tune || {}, iosBase, userJit ? { jit: userJit } : {}, fullSpeed);
             if (g.gui) { try { panel64.showGui(); } catch (e) {} }   // the start-up card shows on the (still empty) screen
             await window.QEMU_WASM.run({
               screen_container: panel64.termHost,
@@ -1977,7 +1919,6 @@
               ram: ramMB,
               smp: (window.__q64Smp = Math.max(g.minCores || 1, Math.min(g.maxCores || 8, +coresSel.value || (args && +args.cores) || 0)) || undefined),
               tune,   // engine JIT tunables (run.js writes /bootbox-tune; build-84+ engine reads it)
-              initialMemoryMB: level.presize ? ramMB + 900 : undefined,
               compressedVnc: !!g.android,
               touchGuest: !!g.android,   // touches go straight to Android's touchscreen (run.js installDirectTouch)
               cpuModelId: g.cpuModelId,
@@ -1988,10 +1929,14 @@
                     "-device", "virtio-tablet-pci", "-device", "virtio-keyboard-pci"] : [])
                 : undefined,
               directDisplay: !!(g.directDisplay && g.gpu && cfg().gpu !== "off"),
-              safeNote: safe.level ? level.name : undefined,   // shown on the "Connecting…" line
               vncLabel: g.android ? "Android" : g.pc ? g.name : undefined,
               bootTitle: g.name,   // the start-up card on the screen of a full-screen guest (run.js bootInfo)
-              bootCard: g.gui ? (t, info) => { try { panel64.setGuiStatus(t, info); } catch (e) {} } : undefined,
+              bootCard: g.gui ? (t, info) => {
+                const step = info && info.steps && info.steps[info.step - 1];
+                if (step && step.label !== guestPhase) guestState(guestPhase = step.label);
+                try { panel64.setGuiStatus(t, info); } catch (e) {}
+              } : undefined,
+              onScreen: () => guestState("running"),   // the guest's picture is on the screen
               appsKey: g.id === "x64pwd",   // desktop panel's Apps button -> openbox's menu key (run.js installAppsKey)
               // Desktop v14+: Linux's Web opens pages in the app's native Browser (the iPad's own WebKit,
               // ~300x the emulated one). run.js writes /share/.bootbox/native-web for the guest's launcher

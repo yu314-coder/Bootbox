@@ -110,7 +110,7 @@
         title: "Starting " + (opts.bootTitle || (opts.touchGuest ? "Android" : "Linux")),
         steps: marks.map((m, i) => ({ label: m[0], done: m[1], on: i === on })),
         step: on + 1, total: marks.length, sec: Math.round((Date.now() - bootP.t0) / 1000), detail,
-        note: opts.safeNote ? "Running a slower engine after an earlier crash (" + opts.safeNote + ") — UEFI Setup › Advanced › Reset Engine." : "",
+        note: "",
       };
     }
     function bootLine(info) { return info.title + " — step " + info.step + " of " + info.total + ": " + info.steps[info.step - 1].label + " (" + info.sec + " s)"; }
@@ -588,8 +588,6 @@
         if (p && p.snapshot && p.snapshot.read < p.snapshot.size) t = " Loading the saved state: " + Math.floor(100 * p.snapshot.read / p.snapshot.size) + "%.";
         else if (p && p.fetched) t = " Guest data loaded so far: " + Math.round(p.fetched / 1048576) + " MB.";
       } catch (e) {}
-      // the crash fallback runs this boot on a slower engine level: say so where it is seen
-      if (opts.safeNote) t += " Slower engine after an earlier crash (" + opts.safeNote + ") — UEFI Setup › Advanced resets it.";
       return t + " (" + Math.round((Date.now() - guiT0) / 1000) + " s)";
     }
     function guiStatus(cb, msg, live) {   // live: refresh msg + progress every second until replaced
@@ -993,7 +991,9 @@
         // frames on the EMULATED CPU, so high zlib effort is pure lag. Level 1 measured-cheap.
         try { rfb.compressionLevel = 1; } catch (e) {}
         rfb.addEventListener("connect", function () {
-          guiRetries = 0; bootP.connected = true; guiStatus(statusCb, null);
+          guiRetries = 0;
+          if (!bootP.connected && opts.onScreen) { try { opts.onScreen(); } catch (e) {} }
+          bootP.connected = true; guiStatus(statusCb, null);
           console.log("[gui] display connected " + Math.round((Date.now() - guiT0) / 1000) + " s after start");
         });
         try {   // WebGL viewer: a lost GPU context is restored empty - ask the guest for a whole frame
