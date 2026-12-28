@@ -188,6 +188,27 @@
         name: "qemu-android64-arm16-1957645161.data.gz", mb: 903, size: 947165764 },
     ] },
   };
+  // iPhone: iOS ends a web page at 2048 MB on every iPhone, whatever its memory (iPads allow far more), so Android
+  // has its own image there - the same system saved with 768 MB of guest memory - and smaller buffers for
+  // translated code and the disks. The browser's memory for compiled blocks grew with every app opened (past
+  // 2 GB after five of them), so fewer blocks stay compiled: 1.75 GB at most in ten minutes of steady use.
+  const IS_PHONE = /iPhone|iPod/.test(navigator.userAgent);
+  const PHONE_ANDROID = {
+    url: "https://github.com/yu314-coder/Bootbox/releases/download/android64-phone1/qemu-android64-phone1.data.gz",
+    name: "qemu-android64-phone1-1833623170.data.gz", mb: 887, size: 930086464, rawSize: 1833623170, files: [
+      { filename: "/pack/Image", start: 0, end: 38728192 },
+      { filename: "/pack/efi-virtio.rom", start: 38728192, end: 38888960 },
+      { filename: "/pack/initrd.gz", start: 38888960, end: 39547853 },
+      { filename: "/pack/rootfs.bin", start: 39547853, end: 652526541 },
+      { filename: "/pack/userdata.qcow2", start: 652526541, end: 1043317709 },
+      { filename: "/pack/vm.state", start: 1043317709, end: 1833623170 } ] };
+  if (IS_PHONE) {
+    const a = GUESTS.find((g) => g.id === "android64"), cfg = ROOTFS_REMOTE[a.base];
+    Object.assign(a, { ram: 768, minRam: 768, maxRam: 768, tbSizeMB: 96, diskCacheMB: 12, pack: { key: "android-phone", v: 1, api: [1, 1] } });
+    Object.assign(a.tune, { max: 12000, sharemax: 1000, sharettl: 60 });
+    cfg.replaces = [cfg.files[0].name, "qemu-android64-arm15-2441148485.data.gz"];   // the iPad images: ~2 GB each, not used here
+    cfg.files = [PHONE_ANDROID];
+  }
   // The boot menu (biosmenu.js) shows whether each system is downloaded and how big it is.
   window.BootboxPacks = Object.fromEntries(GUESTS.filter(g => ROOTFS_REMOTE[g.base]).map(g => [g.id, ROOTFS_REMOTE[g.base].files]));
   // Ensure the guest's rootfs is present before booting: trigger the native download (BinaryBridge
@@ -568,9 +589,11 @@
       }
     }
     if (!g._pack) {
-      for (const f of cfg.files) await fetchPackFile(f, g, status, setState, false, null, ui, 0);   // (aarch64 = engine + rootfs)
+      for (const f of cfg.files) await fetchPackFile(f, g, status, setState, !!f.files, null, ui, 0);   // (aarch64 = engine + rootfs)
+      if (cfg.files[0].files) g._pack = cfg.files[0];   // an image with its own file table (not the one load.js was built with)
       if (g.pack) { try { localStorage.removeItem(LS_PACK_GOOD + g.pack.key); } catch (e) {} }
     }
+    for (const n of cfg.replaces || []) for (const x of [n, rawName(n)]) { try { await Bridge.call("binary", "delete", { name: x }); } catch (e2) {} }
     // The other versions of this guest are dead weight now (0.4-2.3 GB each).
     if (choices.length > 1) {
       const keep = g._pack ? g._pack.name : cfg.files[0].name;
@@ -1917,6 +1940,7 @@
               netWs: NET_BASE + "/",   // in-app gVisor netstack (MiniOSApp.startNetStack) -> real internet
               vnc: NET_BASE + "/vnc",   // noVNC GUI bridge: netstack /vnc endpoint -> vn.Dial(guest x11vnc:5900)
               ram: ramMB,
+              tbSizeMB: g.tbSizeMB, diskCacheMB: g.diskCacheMB,
               smp: (window.__q64Smp = Math.max(g.minCores || 1, Math.min(g.maxCores || 8, +coresSel.value || (args && +args.cores) || 0)) || undefined),
               tune,   // engine JIT tunables (run.js writes /bootbox-tune; build-84+ engine reads it)
               compressedVnc: !!g.android,

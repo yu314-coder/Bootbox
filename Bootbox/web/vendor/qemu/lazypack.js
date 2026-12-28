@@ -9,18 +9,20 @@
  * When the server can serve byte ranges of the pack (Bootbox's LocalServer once the pack has
  * been expanded on disk), this loader instead:
  *   - fetches each small file (<= SMALL bytes) with one Range request, as before into MEMFS;
- *   - turns each big file into a MEMFS node whose reads fetch 1 MB chunks on demand with a
- *     synchronous Range request, keeping at most CACHE_CHUNKS chunks (LRU). QEMU's file I/O is
+ *   - turns each big file into a MEMFS node whose reads fetch pieces (256 KB of a disk, 1 MB of a snapshot) on
+ *     demand with a synchronous Range request, keeping at most CACHE_MB of them (LRU). QEMU's file I/O is
  *     proxied to the page's main thread, which may do synchronous XHR; binary data comes back
- *     through the x-user-defined charset. Writes go to private copies of the touched chunks,
+ *     through the x-user-defined charset. Writes go to private copies of the touched 64 KB blocks,
  *     so a writable disk behaves as before (changes last until the guest stops).
  * Anything else (a server without Range, e.g. the gzip-on-the-fly path) keeps the stock loader.
  */
 (function () {
-  const SMALL = 64 << 20;          // files up to this size are fetched whole
-  const CHUNK = 1 << 20;           // on-demand read granularity
-  const CACHE_CHUNKS = 32;         // ~32 MB of clean chunks kept in memory (iPad memory limit; the guest
-                                   // kernel caches what it re-reads anyway)
+  const SMALL = 16 << 20;          // files up to this size are fetched whole (a 37 MB kernel would stay in memory for nothing)
+  const CHUNK = 1 << 20;           // on-demand read size of a RAM snapshot (read front to back)
+  const DISK_CHUNK = 256 << 10;    // ... and of a disk (read here and there: every read leaves ~3x its size as garbage)
+  const BLOCK = 64 << 10;          // written data is kept in pieces of this size (a qcow2 disk writes a few KB here and there)
+  const CACHE_MB = 32;             // clean data kept in memory per disk (iPad memory limit; the guest kernel
+                                   // caches what it re-reads anyway)
 
   // Does `url` answer a Range request with 206? (LocalServer only does for an expanded pack.)
   async function probe(url) {
@@ -71,20 +73,19 @@
   }
 
   // Turn MEMFS node `node` into a window [base, base + size) of the pack at `url`.
-  function makeLazy(node, url, base, size, cacheChunks, name) {
-    const keep = cacheChunks || CACHE_CHUNKS;
+  function makeLazy(node, url, base, size, name) {
+    // A RAM snapshot (vm.state) is read once, front to back: keep almost nothing of it cached.
+    const snap = /vm\.state$/.test(name || ""), PIECE = snap ? CHUNK : DISK_CHUNK;
+    const keep = snap ? 2 : ((self.BootboxLazyPack.cacheMB || CACHE_MB) << 20) / PIECE;
     const st = { name: name || "", size, top: 0 };
     stats.files.push(st);
     const cache = new Map();     // chunk index -> clean bytes (Map order = LRU)
-    const dirty = new Map();     // chunk index -> privately written bytes (never evicted)
+    const dirty = new Map();     // block index -> privately written bytes (never evicted)
     let packEnd = size;          // bytes still backed by the pack (a truncate can lower it)
     const chunk = (ci) => {
-      let c = dirty.get(ci);
-      if (c) return c;
-      c = cache.get(ci);
+      let c = cache.get(ci);
       if (c) { cache.delete(ci); cache.set(ci, c); return c; }
-      const s = ci * CHUNK, e = Math.min(packEnd, s + CHUNK);
-      if (s >= packEnd) return new Uint8Array(CHUNK);   // grown past the pack (never written): zeros
+      const s = ci * PIECE, e = Math.min(packEnd, s + PIECE);
       c = syncRange(url, base + s, base + e);
       stats.fetched += c.length;
       // Every chunk leaves its response text and an evicted chunk behind, and this page's collector is in
@@ -94,6 +95,12 @@
       cache.set(ci, c);
       if (cache.size > keep) cache.delete(cache.keys().next().value);
       return c;
+    };
+    // Copy [p, p + n) of the pack (inside one chunk) to `dst`; bytes past the pack read as zeros.
+    const fromPack = (dst, at, p, n) => {
+      const have = Math.max(0, Math.min(n, packEnd - p));
+      if (have) { const o = p % PIECE; dst.set(chunk(Math.floor(p / PIECE)).subarray(o, o + have), at); }
+      if (have < n) dst.fill(0, at + have, at + n);
     };
     const ops = node.stream_ops;
     node.usedBytes = size;
@@ -108,30 +115,33 @@
         const dst = new Uint8Array(buffer.buffer, buffer.byteOffset + offset, n);
         let done = 0;
         while (done < n) {
-          const p = position + done, ci = Math.floor(p / CHUNK), o = p - ci * CHUNK;
-          const c = chunk(ci), k = Math.min(n - done, CHUNK - o);
-          const have = Math.max(0, Math.min(k, c.length - o));   // the pack's last chunk is short
-          if (have) dst.set(c.subarray(o, o + have), done);
-          if (have < k) dst.fill(0, done + have, done + k);       // bytes past it read as zeros
+          const p = position + done;
+          if (!dirty.size) {                                       // nothing written: whole chunks
+            const k = Math.min(n - done, PIECE - p % PIECE);
+            fromPack(dst, done, p, k); done += k; continue;
+          }
+          const bi = Math.floor(p / BLOCK), o = p - bi * BLOCK, d = dirty.get(bi);
+          const k = Math.min(n - done, BLOCK - o);
+          if (d) dst.set(d.subarray(o, o + k), done); else fromPack(dst, done, p, k);
           done += k;
         }
         return n;
       },
       // Writes may GROW the file: a qcow2 disk (Android's /data) appends newly allocated clusters at
       // its end. Throwing there (as this did) failed every write that needed new space - the guest
-      // saw I/O errors on /data and apps hung. Grown bytes live only in `dirty` (zero-filled chunks).
+      // saw I/O errors on /data and apps hung. Grown bytes live only in `dirty` (zero-filled blocks).
       write(stream, buffer, offset, length, position) {
         const src = new Uint8Array(buffer.buffer, buffer.byteOffset + offset, length);
         let done = 0;
         while (done < length) {
-          const p = position + done, ci = Math.floor(p / CHUNK), o = p - ci * CHUNK;
-          let c = dirty.get(ci);
+          const p = position + done, bi = Math.floor(p / BLOCK), o = p - bi * BLOCK;
+          const k = Math.min(length - done, BLOCK - o);
+          let c = dirty.get(bi);
           if (!c) {
-            c = new Uint8Array(CHUNK);
-            c.set(chunk(ci).subarray(0, CHUNK));
-            dirty.set(ci, c); cache.delete(ci);
+            c = new Uint8Array(BLOCK);
+            if (k < BLOCK) fromPack(c, 0, bi * BLOCK, BLOCK);
+            dirty.set(bi, c);
           }
-          const k = Math.min(length - done, CHUNK - o);
           c.set(src.subarray(done, done + k), o);
           done += k;
         }
@@ -151,9 +161,9 @@
           const sz = attr.size;
           if (sz < node.usedBytes) {
             if (sz < packEnd) { packEnd = sz; cache.clear(); }
-            for (const ci of [...dirty.keys()]) if (ci * CHUNK >= sz) dirty.delete(ci);
-            const tail = dirty.get(Math.floor(sz / CHUNK));
-            if (tail) tail.fill(0, sz % CHUNK);
+            for (const bi of [...dirty.keys()]) if (bi * BLOCK >= sz) dirty.delete(bi);
+            const tail = dirty.get(Math.floor(sz / BLOCK));
+            if (tail) tail.fill(0, sz % BLOCK);
           }
           node.usedBytes = sz;
           attr = Object.assign({}, attr); delete attr.size;
@@ -178,11 +188,10 @@
         Module.FS_createDataFile(dir, name, data, true, true, true);
       } else {
         Module.FS_createDataFile(dir, name, new Uint8Array(0), true, true, true);
-        // A RAM snapshot (vm.state) is read once, front to back: keep almost nothing of it cached.
-        makeLazy(FS.lookupPath(f.filename).node, url, f.start, size, /vm\.state$/.test(name) ? 2 : CACHE_CHUNKS, name);
+        makeLazy(FS.lookupPath(f.filename).node, url, f.start, size, name);
       }
     }));
   }
 
-  self.BootboxLazyPack = { probe, install, makeLazy, progress, SMALL, CHUNK };
+  self.BootboxLazyPack = { probe, install, makeLazy, progress, SMALL, CHUNK, cacheMB: 0 };
 })();

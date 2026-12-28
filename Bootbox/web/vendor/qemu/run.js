@@ -156,6 +156,7 @@
     // load.js (data preloader) + arg-module.js (qemu args) define/extend global Module.
     // lazypack.js first: load.js reads an expanded, Range-served pack on demand through it.
     await loadScript(new URL("lazypack.js", RUN_JS_URL).href).catch(() => {});
+    if (opts.diskCacheMB && self.BootboxLazyPack) self.BootboxLazyPack.cacheMB = opts.diskCacheMB;   // per disk
     await loadScript(base + "load.js");
     await loadScript(base + "arg-module.js");
     if (pack && Array.isArray(pack.args) && pack.args.length && self.Module) self.Module.arguments = pack.args.map(String);
@@ -183,6 +184,9 @@
       const a = self.Module.arguments, i = a.indexOf("-m");
       if (i >= 0 && a[i + 1] != null) a[i + 1] = opts.ram + "M";
     }
+    // The buffer for translated code (opts.tbSizeMB): less memory where the page has little (iPhone).
+    if (opts.tbSizeMB && self.Module && self.Module.arguments)
+      self.Module.arguments = self.Module.arguments.map((x) => String(x).replace(/\btb-size=\d+/, "tb-size=" + (opts.tbSizeMB | 0)));
     // Disk threads: QEMU starts up to 64 when a guest reads much at once, and here each one is a web worker
     // with its own copy of the engine's glue (~5-10 MB). Every file read goes through the page's one
     // thread anyway, so four are as fast: opening Android's browser peaks ~150 MB lower.
@@ -438,6 +442,9 @@
       // gcmem=N: every N compiled modules a vCPU worker makes WebKit run a full collection, which is
       // what frees evicted modules' code. Older engines ignore both.
       if (t.share) tune += "share=1\n";
+      // sharemax / sharettl: a vCPU keeps at most N modules it was sent, S seconds long (defaults 6000 / 600).
+      if (t.sharemax) tune += "sharemax=" + (t.sharemax | 0) + "\n";
+      if (t.sharettl) tune += "sharettl=" + (t.sharettl | 0) + "\n";
       if (t.gcmem) tune += "gcmem=" + (t.gcmem | 0) + "\n";
       // regtier=N (build 36 engine): regions as a second tier - a hot block compiles alone first, and only
       // one the dispatcher then enters N more times gets a region built around it (regions can be shared too).
