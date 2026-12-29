@@ -1951,6 +1951,8 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
  * concurrently, so a thread that loses the race waits until the values are in place.
  */
 const WasmFpInline *wasm32_fp_inline;
+int wasm32_xc_lo, wasm32_xc_hi;
+int wasm_xmmcache_enabled;
 const WasmSimdInline *wasm32_simd_inline;
 /*
  * Generic gvec helpers the backend emits as wasm SIMD when the call's desc is 16/16 bytes
@@ -2584,6 +2586,7 @@ static void *tci_hot_keep[] __attribute__((used)) = { (void *)tci_hot_loop };   
 
 int wasm_fast_tci;   /* /bootbox-tune fasttci=1 */
 extern int bb_lazy_wasm;  /* /bootbox-tune lazywasm=1 (tcg.c) */
+extern int bb_tlb_min_bits;           /* /bootbox-tune tlbmin=N (accel/tcg/cputlb.c) */
 extern int bb_gflush, bb_tlbstats;   /* /bootbox-tune gflush, tlbstats (accel/tcg/cputlb.c) */
 extern int bb_split_enabled;  /* /bootbox-tune split=0 (translate-all.c) */
 uint8_t *bb_tb_regen_wasm(CPUState *cpu, const void *tc_ptr);
@@ -2669,11 +2672,13 @@ int bb_tci_fuse = 31;  /* /bootbox-tune tcifuse=N: fused interpreter forms, bits
                         * 4 movi+add, 8 movi+store, 16 TB head and store sequences; 0 = none (tcg/wasm32/tcg-target.c.inc) */
 int bb_ld_deopt;    /* /bootbox-tune lddeopt=1: see tcg_wasm_out_ld_deopt (tcg/wasm32/tcg-target.c.inc) */
 uint32_t bb_st_deopt;
+static int bb_deopt_fast;   /* /bootbox-tune deoptfast=1: the fast interpreter finishes such a TB */
 
 /*
  * lddeopt: a compiled TB left at a guest memory access that needs the slow path. Its registers are in
  * regs[]; the full interpreter runs that access (ctx.deopt_ptr is its TCI op) and the rest of the TB,
- * then the hot loop carries on as after any single step.
+ * then the hot loop carries on as after any single step. With deoptfast=1 the hot loop runs the access
+ * itself, unless it was just deferred to the full interpreter (bb_guard_mmio).
  */
 static __attribute__((noinline)) uintptr_t tci_exec_deopt(CPUArchState *env)
 {
@@ -2682,6 +2687,20 @@ static __attribute__((noinline)) uintptr_t tci_exec_deopt(CPUArchState *env)
     if (bb_stats) bb_st_deopt++;
     if (!wasm_fast_tci) {
         return tcg_qemu_tb_exec_tci_full(env, p, 0);
+    }
+    if (bb_force_slow_tci) {
+        bb_force_slow_tci = 0;
+        return tcg_qemu_tb_exec_tci_full(env, p, 0);
+    }
+    if (bb_deopt_fast) {
+        bb_fast_tci_depth = 1;
+        uintptr_t r = tci_hot_loop(env, p);
+        bb_fast_tci_depth = 0;
+        if (!bb_cold_ptr) {
+            return r;
+        }
+        p = bb_cold_ptr;
+        bb_cold_ptr = NULL;
     }
     for (;;) {
         uintptr_t r = tcg_qemu_tb_exec_tci_full(env, p, 1);
@@ -2821,7 +2840,7 @@ void bootbox_tune_init(void)
                 wasm_gvec_ool_enabled = v != 0;
             } else if (!strcmp(key, "sseatom")) {
                 bb_sse_atom16 = v != 0;
-            } else if (!strcmp(key, "gflush") && v >= 0 && v <= 3) {
+            } else if (!strcmp(key, "gflush") && v >= 0 && v <= 4) {
                 bb_gflush = v;   /* CR3 writes keep global TLB entries (1) and kernel jump-cache entries (2) */
             } else if (!strcmp(key, "two64")) {
                 extern int bb_two64;   /* tcg/tcg-op-ldst.c */
@@ -2837,6 +2856,10 @@ void bootbox_tune_init(void)
                 bb_region_tier = v;
             } else if (!strcmp(key, "lddeopt")) {
                 bb_ld_deopt = v != 0;
+            } else if (!strcmp(key, "deoptfast")) {
+                bb_deopt_fast = v != 0;
+            } else if (!strcmp(key, "tlbmin") && v >= 6 && v <= 12) {
+                bb_tlb_min_bits = v;
             } else if (!strcmp(key, "tcifuse")) {
                 bb_tci_fuse = v;
             } else if (!strcmp(key, "gcmem") && v >= 0 && v <= 1000000) {
@@ -2845,15 +2868,17 @@ void bootbox_tune_init(void)
                 bb_stats = v;   /* 2 = also the cold-op histogram */
             } else if (!strcmp(key, "tlbstats")) {
                 bb_tlbstats = v != 0;
+            } else if (!strcmp(key, "xmmcache")) {
+                wasm_xmmcache_enabled = v;   /* bits: 1 = the cache, 2 = keep it across forward labels, 4 = comis uses the cached MXCSR check, 8 = floats follow register copies, 16 = only in blocks with 2+ scalar float ops */
             }
         }
         fclose(f);
         wasm_hot_num = (wasm_hot_share || wasm_sum_count) ? wasm_instantiate_num / 16 : wasm_instantiate_num;
-        fprintf(stderr, "[bootbox-tune] jit=%d max=%d fpinline=%d chain=%d/%s/%d regloc=%d hotshare=%d sumcnt=%d tsc=%d fasttci=%d lazywasm=%d hammock=%d repbulk=%d simdinline=%d gvecool=%d sseatom=%d gflush=%d region=%d indreg=%d\n",
+        fprintf(stderr, "[bootbox-tune] jit=%d max=%d fpinline=%d chain=%d/%s/%d regloc=%d hotshare=%d sumcnt=%d tsc=%d fasttci=%d lazywasm=%d hammock=%d repbulk=%d simdinline=%d gvecool=%d sseatom=%d gflush=%d region=%d indreg=%d xmmcache=%d\n",
                 wasm_instantiate_num, wasm_max_instance_alive, wasm_fp_inline_enabled,
                 wasm_tail_chain, wasm_chain_nested ? "nested" : "tail", wasm_chain_budget,
                 wasm_reg_locals, wasm_hot_share, wasm_sum_count, bootbox_tsc_lockfree, wasm_fast_tci, bb_lazy_wasm,
-                bb_hammock, bb_repbulk, wasm_simd_inline_enabled, wasm_gvec_ool_enabled, bb_sse_atom16, bb_gflush, wasm_region_k, wasm_region_ind);
+                bb_hammock, bb_repbulk, wasm_simd_inline_enabled, wasm_gvec_ool_enabled, bb_sse_atom16, bb_gflush, wasm_region_k, wasm_region_ind, wasm_xmmcache_enabled);
     }
     qatomic_set(&state, 2);
 }

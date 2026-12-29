@@ -427,7 +427,15 @@
       if (t.simdinline === 0) tune += "simdinline=0\n";
       // gflush=0 (build 14 engine, on by default): a guest address-space switch (CR3 write) flushes the
       // whole TLB again, global kernel entries included (stock QEMU) - safety ladder.
-      if (t.gflush === 0) tune += "gflush=0\n";
+      // gflush=4 (1.3 (16) engine): the switch clears only the entries the last program added and leaves the
+      // kernel's where they are. tlbmin: the lookup table never shrinks below 2^N entries.
+      // deoptfast: the fast interpreter finishes a block whose memory access missed the lookup.
+      if (t.gflush !== undefined) tune += "gflush=" + (t.gflush | 0) + "\n";
+      if (t.tlbmin) tune += "tlbmin=" + (t.tlbmin | 0) + "\n";
+      if (t.deoptfast) tune += "deoptfast=1\n";
+      // xmmcache (1.3 (16) engine, x86): scalar SSE registers stay in wasm locals inside a block instead of
+      // going through memory at every operation; 31 = all parts, only in blocks with 2+ float operations.
+      if (t.xmmcache) tune += "xmmcache=" + (t.xmmcache | 0) + "\n";
       // region=K (build 26 engine): a hot block is compiled together with the blocks its direct jumps lead
       // to, as ONE function, so those hops are branches instead of calls into another module instance
       // (WebKit: a loop spanning 2 blocks 9.6 -> 3.9 ns per iteration, 4 blocks 20.9 -> 7.3). Older engines ignore it.

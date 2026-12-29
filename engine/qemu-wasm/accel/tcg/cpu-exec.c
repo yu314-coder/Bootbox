@@ -302,6 +302,7 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu, vaddr pc,
         jc->array[hash].pc = pc;
         /* Ensure pc is written first. */
         qatomic_store_release(&jc->array[hash].tb, tb);
+        bb_jc_note(cpu, pc, hash, tb);
     } else {
         /* Use rcu_read to ensure current load of pc from *tb. */
         tb = qatomic_rcu_read(&jc->array[hash].tb);
@@ -319,6 +320,7 @@ static inline TranslationBlock *tb_lookup(CPUState *cpu, vaddr pc,
         }
         /* Use the pc value already stored in tb->pc. */
         qatomic_set(&jc->array[hash].tb, tb);
+        bb_jc_note(cpu, pc, hash, tb);
     }
 
     return tb;
@@ -1054,6 +1056,7 @@ cpu_exec_loop(CPUState *cpu, SyncClocks *sc)
                     /* Use the pc value already stored in tb->pc. */
                     qatomic_set(&jc->array[h].tb, tb);
                 }
+                bb_jc_note(cpu, pc, h, tb);
             }
 
 #ifndef CONFIG_USER_ONLY

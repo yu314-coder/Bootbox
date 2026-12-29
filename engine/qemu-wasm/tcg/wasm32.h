@@ -129,6 +129,14 @@ extern int wasm_region_ind;                   /* /bootbox-tune indreg=0|1|2 */
 extern int wasm_fp_inline_enabled;   /* /bootbox-tune "fpinline=0" turns it off */
 
 /*
+ * xmmcache: env byte range [wasm32_xc_lo, wasm32_xc_hi) whose contents TB code may keep in wasm
+ * locals between instructions (the target's vector registers; set at target init, 0/0 = none).
+ * Write-through - see tcg-target.c.inc. /bootbox-tune "xmmcache=0" turns it off.
+ */
+extern int wasm32_xc_lo, wasm32_xc_hi;
+extern int wasm_xmmcache_enabled;
+
+/*
  * Target integer-SIMD helpers the wasm backend emits as wasm SIMD (tcg_wasm_out_simd_inline): exact
  * integer shuffles/packs/multiplies, plus packed float<->int conversions (exact; MXCSR's sticky
  * flags are not updated, as with the float ops above). Shapes:

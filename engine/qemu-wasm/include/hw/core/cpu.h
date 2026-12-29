@@ -275,6 +275,9 @@ typedef struct CPUTLBDesc {
      */
     vaddr large_page_addr;
     vaddr large_page_mask;
+    /* Bootbox gflush=4: the same region for the global large pages only */
+    vaddr glarge_page_addr;
+    vaddr glarge_page_mask;
     /* host time (in ns) at the beginning of the time window */
     int64_t window_begin_ns;
     /* maximum number of entries observed in the window */

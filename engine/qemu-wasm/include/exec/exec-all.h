@@ -98,6 +98,8 @@ void tlb_flush_page_all_cpus_synced(CPUState *src, vaddr addr);
 void tlb_flush(CPUState *cpu);
 void tlb_flush_nonglobal(CPUState *cpu, uint16_t keep_idxmap);
 void tlb_flush_keep_global(CPUState *cpu, uint16_t keep_idxmap);
+void tlb_flush_cr3(CPUState *cpu, uint16_t keep_idxmap, uint16_t asis_idxmap);
+void bb_jc_note(CPUState *cpu, vaddr pc, uint32_t hash, const TranslationBlock *tb);
 extern uint64_t bb_cnt_cr3, bb_cnt_fill, bb_cnt_lookup, bb_cnt_jcmiss, bb_cnt_kept, bb_cnt_drop;
 extern int bb_gflush, bb_tlbstats;
 void bb_stats_tick(void);

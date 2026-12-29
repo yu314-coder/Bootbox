@@ -112,6 +112,7 @@ how the cache is kept small.
    common sequences fused into single operations, and a WebAssembly function body with guest registers
    in locals, the memory-access check inline (on a miss the interpreter does that access and the rest
    of the block), SSE/AVX float math as `f32`/`f64` operations and vector operations as `v128` SIMD.
+   Blocks with two or more scalar float operations also keep the SSE registers they use in locals.
 5. **Tiers.** A block starts in the fast interpreter, which counts its runs. After 10,000 runs its
    WebAssembly body becomes a module; up to 8 hot blocks that follow one another are then compiled
    together as a region.
@@ -129,6 +130,12 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
+- **Faster single-core math in Linux and on your own images:** inside a compiled block the scalar SSE
+  registers stay in WebAssembly locals instead of going through memory at every operation, in blocks with at
+  least two float operations. CPU-Z single-core +22% on the Mac against the same engine without it (four
+  runs each, side by side); multi-core about the same. Results are bit-identical (300 random SSE routines).
+- **Cheaper switches between programs:** a switch clears only the address lookups the last program added and
+  leaves the kernel's in place. Opening the first programs after a start takes 16% fewer host cycles.
 - **Files move by themselves:** Files app › Bootbox › **Shared** is one folder for the iPad, Linux (`~/Shared`)
   and Android (Download), kept in step while a system runs. What you make in Linux's home folder or in
   Android's Pictures, Camera, Documents, Movies and Music is saved there too (`Shared/Linux`,

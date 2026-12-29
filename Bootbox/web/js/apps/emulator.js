@@ -1910,7 +1910,10 @@
             // run.js. Mac WebKit: CPU-Z 12.8 / 34 -> 15.6 / 36, Android CoreMark 2550 -> 3200-3300.
             // hammock (x86 only): a short forward jump does not end a block: sysbench 519 -> 682 events/s.
             const fastTci = !!g.fastTci && cfg().interp2 !== "classic";
-            const fullSpeed = Object.assign({ region: 8, indreg: 4, lddeopt: 1, hammock: 1 }, fastTci ? { fasttci: 1 } : {});
+            // x86 only: xmmcache keeps scalar float registers in locals inside a block (CPU-Z single +15-20%);
+            // gflush/tlbmin/deoptfast make a switch between programs about 2.5x cheaper.
+            const fullSpeed = Object.assign({ region: 8, indreg: 4, lddeopt: 1, hammock: 1 }, fastTci ? { fasttci: 1 } : {},
+              g.android ? {} : { xmmcache: 31, gflush: 4, tlbmin: 10, deoptfast: 1 });
             if (cfg().q64safe6) setCfg({ q64safe6: undefined });   // a device an earlier version had slowed down
             // The app keeps this for the stop screen: which guest ran, how far it got and for how long.
             const guestState = (phase) => {

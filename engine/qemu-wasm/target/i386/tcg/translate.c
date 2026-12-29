@@ -7411,6 +7411,11 @@ void tcg_x86_init(void)
     wasm32_tb_state = &x86_wasm_tb_state;
     wasm32_simd_inline = x86_wasm_simd_inline;
     wasm32_simd_inline_n = ARRAY_SIZE(x86_wasm_simd_inline);
+    /* xmmcache: the vector registers + the memory-operand scratch (contiguous in CPUX86State) */
+    QEMU_BUILD_BUG_ON(offsetof(CPUX86State, xmm_t0) < offsetof(CPUX86State, xmm_regs) ||
+                      offsetof(CPUX86State, mmx_t0) < offsetof(CPUX86State, xmm_t0));
+    wasm32_xc_lo = offsetof(CPUX86State, xmm_regs);
+    wasm32_xc_hi = offsetof(CPUX86State, mmx_t0) + sizeof(MMXReg);
 #endif
 }
 

@@ -6162,6 +6162,9 @@ static const uint8_t mod_header_d_sizes[] = {
 /* locals: 2 x i32, 22 x i64 (5 temps, 16 registers, block ptr) [+ 3 x f32, f64, v128 for SSE] */
 static const uint8_t mod_header_d_locals[] = { 0x2, 0x2, 0x7f, 22, 0x7e };
 static const uint8_t mod_header_d_locals_fp[] = { 0x5, 0x2, 0x7f, 22, 0x7e, 3, 0x7d, 3, 0x7c, 4, 0x7b };
+/* + the xmmcache locals 35..53: 6 i64, 8 f32, 4 f64, the MXCSR-check i32 (tcg-target.c.inc WXC_*) */
+static const uint8_t mod_header_d_locals_xc[] = { 0x9, 0x2, 0x7f, 22, 0x7e, 3, 0x7d, 3, 0x7c, 4, 0x7b,
+                                                  6, 0x7e, 8, 0x7d, 4, 0x7c, 1, 0x7f };
 static const uint8_t mod_header_d_loc_a[] = {
     0x20, 0x0, 0x28, 0, ENV_OFF, 0xad, 0x21, RL(14),     // R14 = ctx->env
     0x20, 0x0, 0x28, 0, STACK_OFF, 0xad, 0x21, RL(15),   // R15 = ctx->stack
@@ -6238,7 +6241,8 @@ static size_t wasm_header_d_size(void)
         return sizeof(mod_header_d);
     }
     return sizeof(mod_header_d_sizes) +
-           (wasm_fp_locals ? sizeof(mod_header_d_locals_fp) : sizeof(mod_header_d_locals)) +
+           (wasm_xc_locals ? sizeof(mod_header_d_locals_xc) :
+            wasm_fp_locals ? sizeof(mod_header_d_locals_fp) : sizeof(mod_header_d_locals)) +
            sizeof(mod_header_d_loc_a) +
            (wasm_tail_chain ? (wasm_chain_nested ? sizeof(mod_header_d_loc_chain_nested)
                                                  : sizeof(mod_header_d_loc_chain)) : 0) +
@@ -6253,7 +6257,10 @@ static void wasm_write_header_d(uint8_t *p, uint32_t this_tb)
     }
     memcpy(p, mod_header_d_sizes, sizeof(mod_header_d_sizes));
     p += sizeof(mod_header_d_sizes);
-    if (wasm_fp_locals) {
+    if (wasm_xc_locals) {
+        memcpy(p, mod_header_d_locals_xc, sizeof(mod_header_d_locals_xc));
+        p += sizeof(mod_header_d_locals_xc);
+    } else if (wasm_fp_locals) {
         memcpy(p, mod_header_d_locals_fp, sizeof(mod_header_d_locals_fp));
         p += sizeof(mod_header_d_locals_fp);
     } else {
@@ -6356,6 +6363,7 @@ struct bb_region_member {
 static __thread struct {
     int n;
     bool fp;
+    bool xc;
     struct bb_region_member m[BB_REGION_MAX];
     uint8_t *arena;
     uint32_t arena_len;
@@ -6383,7 +6391,7 @@ bool bb_region_begin(void)
         }
     }
     bbr.n = 0;
-    bbr.fp = false;
+    bbr.fp = bbr.xc = false;
     bbr.arena_len = bbr.types_len = bbr.nhelpers = bbr.npatch = 0;
     return true;
 }
@@ -6416,7 +6424,8 @@ bool bb_region_capture(uint32_t tb, uint32_t t0, uint32_t t1)
     uint8_t hdr[512];
     size_t hd = wasm_header_d_size();
     size_t skip = sizeof(mod_header_d_sizes) +
-                  (wasm_fp_locals ? sizeof(mod_header_d_locals_fp) : sizeof(mod_header_d_locals));
+                  (wasm_xc_locals ? sizeof(mod_header_d_locals_xc) :
+                   wasm_fp_locals ? sizeof(mod_header_d_locals_fp) : sizeof(mod_header_d_locals));
     uint32_t body = sub_buf_ptr - sub_buf;
 
     /*
@@ -6454,6 +6463,7 @@ bool bb_region_capture(uint32_t tb, uint32_t t0, uint32_t t1)
     memcpy(bbr.patch + bbr.npatch, bb_rpatch, bb_rpatch_n * sizeof(struct bb_rpatch));
     bbr.npatch += bb_rpatch_n;
     bbr.fp |= wasm_fp_locals;
+    bbr.xc |= wasm_xc_locals;
     bbr.n++;
     return true;
 }
@@ -6621,7 +6631,10 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
     memcpy(p, mod_header_d_sizes, sizeof(mod_header_d_sizes));
     p += sizeof(mod_header_d_sizes);
     uint8_t *func = p;
-    if (bbr.fp) {
+    if (bbr.xc) {
+        memcpy(p, mod_header_d_locals_xc, sizeof(mod_header_d_locals_xc));
+        p += sizeof(mod_header_d_locals_xc);
+    } else if (bbr.fp) {
         memcpy(p, mod_header_d_locals_fp, sizeof(mod_header_d_locals_fp));
         p += sizeof(mod_header_d_locals_fp);
     } else {
@@ -6973,6 +6986,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
 #if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
     sub_buf_ptr = sub_buf;
     tcg_out_init();
+    wasm_xc_scan(s);        /* xmmcache: env offsets of the helper calls' pointer arguments */
     num_helper_funcs = 0;
     wasm_block_idx = 0;
     block_ptr_placeholder_idx_pos = 0;

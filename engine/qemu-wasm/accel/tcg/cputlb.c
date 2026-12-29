@@ -161,6 +161,12 @@ static void tb_jmp_cache_clear_page(CPUState *cpu, vaddr page_addr)
  * high), since otherwise we are likely to have a significant amount of
  * conflict misses.
  */
+/*
+ * /bootbox-tune tlbmin=N: a table never shrinks below 2^N entries. With QEMU's 64, a small loop whose
+ * pages share a slot (a Python loop does) misses on every pass: the victim table saves the page walk, but
+ * compiled code has already left for the helper or the interpreter by then.
+ */
+int bb_tlb_min_bits = CPU_TLB_DYN_MIN_BITS;
 static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
                                   int64_t now)
 {
@@ -197,6 +203,7 @@ static void tlb_mmu_resize_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast,
         }
         new_size = MAX(ceil, 1 << CPU_TLB_DYN_MIN_BITS);
     }
+    new_size = MAX(new_size, (size_t)1 << bb_tlb_min_bits);
 
     if (new_size == old_size) {
         if (window_expired) {
@@ -241,6 +248,8 @@ static void tlb_mmu_flush_locked(CPUTLBDesc *desc, CPUTLBDescFast *fast)
     desc->n_used_entries = 0;
     desc->large_page_addr = -1;
     desc->large_page_mask = -1;
+    desc->glarge_page_addr = -1;
+    desc->glarge_page_mask = -1;
     desc->vindex = 0;
     memset(fast->table, -1, sizeof_tlb(fast));
     memset(desc->vtable, -1, sizeof(desc->vtable));
@@ -467,6 +476,98 @@ void tlb_flush_keep_global(CPUState *cpu, uint16_t keep_idxmap)
     qatomic_set(&bb_cnt_kept, bb_cnt_kept + kept);
 }
 
+/*
+ * Bootbox gflush=4: the reverse of gflush=3. The global entries stay where they are; the slots that got a
+ * non-global entry since the last CR3 write are on a list, and only those are cleared. (gflush=3 copied
+ * every kernel page ever touched out and back on each switch, up to its 4096 limit: ~4000 entries, where
+ * a switch had added ~80.) The jump cache works the same way: a block whose code page is global keeps its
+ * entry, the slots of all others are listed.
+ */
+#define BB_NG_MAX 4096
+typedef struct { uint8_t idx; uint32_t slot; } BBNRec;
+static struct { uint32_t n, jn; BBNRec r[BB_NG_MAX]; uint16_t j[BB_NG_MAX]; } *bb_ng[BB_GLIST_CPUS];
+QEMU_BUILD_BUG_ON(TB_JMP_CACHE_SIZE > 65536);
+
+static void bb_ng_add(CPUState *cpu, int mmu_idx, uintptr_t slot)
+{
+    int c = cpu->cpu_index;
+    if (bb_gflush != 4 || c < 0 || c >= BB_GLIST_CPUS) return;
+    if (!bb_ng[c]) bb_ng[c] = g_new0(typeof(*bb_ng[0]), 1);
+    if (bb_ng[c]->n < BB_NG_MAX) bb_ng[c]->r[bb_ng[c]->n++] = (BBNRec){ mmu_idx, slot };
+}
+
+/* A jump-cache slot was filled (cpu-exec.c, on the vCPU itself; its code page was just looked up) */
+void bb_jc_note(CPUState *cpu, vaddr pc, uint32_t hash, const TranslationBlock *tb)
+{
+    int c = cpu->cpu_index;
+    if (bb_gflush != 4 || c < 0 || c >= BB_GLIST_CPUS) return;
+    if (tb_page_addr1(tb) == -1) {
+        int k = cpu_mmu_index(cpu_env(cpu), true);
+        if (cpu->neg.tlb.d[k].fulltlb[tlb_index(cpu, k, pc)].attrs.target_tlb_bit0 &&
+            tlb_hit(tlb_read_idx(tlb_entry(cpu, k, pc), MMU_INST_FETCH), pc)) {
+            return;
+        }
+    }
+    if (!bb_ng[c]) bb_ng[c] = g_new0(typeof(*bb_ng[0]), 1);
+    if (bb_ng[c]->jn < BB_NG_MAX) bb_ng[c]->j[bb_ng[c]->jn++] = hash;
+}
+
+/* keep_idxmap: indexes whose global entries survive; asis_idxmap: indexes the write does not concern */
+void tlb_flush_cr3(CPUState *cpu, uint16_t keep_idxmap, uint16_t asis_idxmap)
+{
+    int c = cpu->cpu_index;
+    int64_t now = get_clock_realtime();
+    assert_cpu_is_self(cpu);
+    if (c < 0 || c >= BB_GLIST_CPUS || !bb_ng[c] || bb_ng[c]->n >= BB_NG_MAX) {
+        if (c >= 0 && c < BB_GLIST_CPUS && bb_ng[c]) bb_ng[c]->n = bb_ng[c]->jn = 0;
+        tlb_flush_by_mmuidx_async_work(cpu, RUN_ON_CPU_HOST_INT(ALL_MMUIDX_BITS));
+        return;
+    }
+    qemu_spin_lock(&cpu->neg.tlb.c.lock);
+    for (uint16_t work = cpu->neg.tlb.c.dirty; work != 0; work &= work - 1) {
+        int k = ctz32(work);
+        CPUTLBDesc *desc = &cpu->neg.tlb.d[k];
+        CPUTLBDescFast *fast = &cpu->neg.tlb.f[k];
+        size_t n = tlb_n_entries(fast);
+        if (!((keep_idxmap | asis_idxmap) & (1 << k))) {
+            tlb_flush_one_mmuidx_locked(cpu, k, now);
+            cpu->neg.tlb.c.dirty &= ~(1 << k);
+            continue;
+        }
+        tlb_mmu_resize_locked(desc, fast, now);   /* a new table starts empty */
+        if (tlb_n_entries(fast) != n) {
+            tlb_mmu_flush_locked(desc, fast);
+            continue;
+        }
+        if (asis_idxmap & (1 << k)) continue;
+        for (int i = 0; i < CPU_VTLB_SIZE; i++) {
+            if (!desc->vfulltlb[i].attrs.target_tlb_bit0) memset(&desc->vtable[i], -1, sizeof(desc->vtable[i]));
+        }
+        desc->large_page_addr = desc->glarge_page_addr;
+        desc->large_page_mask = desc->glarge_page_mask;
+    }
+    for (uint32_t i = 0; i < bb_ng[c]->n; i++) {
+        BBNRec r = bb_ng[c]->r[i];
+        if (!(keep_idxmap & (1 << r.idx)) || r.slot >= tlb_n_entries(&cpu->neg.tlb.f[r.idx])) continue;
+        CPUTLBEntry *e = &cpu->neg.tlb.f[r.idx].table[r.slot];
+        if ((e->addr_read == -1 && e->addr_write == -1 && e->addr_code == -1) ||
+            cpu->neg.tlb.d[r.idx].fulltlb[r.slot].attrs.target_tlb_bit0) continue;
+        memset(e, -1, sizeof(*e));
+        tlb_n_used_entries_dec(cpu, r.idx);
+    }
+    qatomic_set(&bb_cnt_drop, bb_cnt_drop + bb_ng[c]->n);
+    bb_ng[c]->n = 0;
+    qemu_spin_unlock(&cpu->neg.tlb.c.lock);
+    if (bb_ng[c]->jn >= BB_NG_MAX || !cpu->tb_jmp_cache) {
+        tcg_flush_jmp_cache(cpu);
+    } else {
+        for (uint32_t i = 0; i < bb_ng[c]->jn; i++) {
+            qatomic_set(&cpu->tb_jmp_cache->array[bb_ng[c]->j[i]].tb, NULL);
+        }
+    }
+    bb_ng[c]->jn = 0;
+}
+
 /* Drop every entry not marked global (attrs.target_tlb_bit0) in the given mmu indexes; flush the
  * rest of ALL_MMUIDX_BITS completely. Must run on the vCPU itself (CR3 writes do). */
 void tlb_flush_nonglobal(CPUState *cpu, uint16_t keep_idxmap)
@@ -633,6 +734,11 @@ static void tlb_flush_page_locked(CPUState *cpu, int midx, vaddr page)
                   VADDR_PRIx "/%016" VADDR_PRIx ")\n",
                   midx, lp_addr, lp_mask);
         tlb_flush_one_mmuidx_locked(cpu, midx, get_clock_realtime());
+        if (bb_gflush == 4) {
+            /* the page may be a large one with blocks on its other 4K pages, and the next CR3 write
+             * no longer clears those jump-cache entries */
+            tcg_flush_jmp_cache(cpu);
+        }
     } else {
         if (tlb_flush_entry_locked(tlb_entry(cpu, midx, page), page)) {
             tlb_n_used_entries_dec(cpu, midx);
@@ -1211,10 +1317,9 @@ void tlb_set_dirty(CPUState *cpu, vaddr addr)
 
 /* Our TLB does not support large pages, so remember the area covered by
    large pages and trigger a full TLB flush if these are invalidated.  */
-static void tlb_add_large_page(CPUState *cpu, int mmu_idx,
-                               vaddr addr, uint64_t size)
+static void tlb_grow_large_region(vaddr *paddr, vaddr *pmask, vaddr addr, uint64_t size)
 {
-    vaddr lp_addr = cpu->neg.tlb.d[mmu_idx].large_page_addr;
+    vaddr lp_addr = *paddr;
     vaddr lp_mask = ~(size - 1);
 
     if (lp_addr == (vaddr)-1) {
@@ -1224,13 +1329,21 @@ static void tlb_add_large_page(CPUState *cpu, int mmu_idx,
         /* Extend the existing region to include the new page.
            This is a compromise between unnecessary flushes and
            the cost of maintaining a full variable size TLB.  */
-        lp_mask &= cpu->neg.tlb.d[mmu_idx].large_page_mask;
+        lp_mask &= *pmask;
         while (((lp_addr ^ addr) & lp_mask) != 0) {
             lp_mask <<= 1;
         }
     }
-    cpu->neg.tlb.d[mmu_idx].large_page_addr = lp_addr & lp_mask;
-    cpu->neg.tlb.d[mmu_idx].large_page_mask = lp_mask;
+    *paddr = lp_addr & lp_mask;
+    *pmask = lp_mask;
+}
+
+static void tlb_add_large_page(CPUState *cpu, int mmu_idx,
+                               vaddr addr, uint64_t size)
+{
+    CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
+
+    tlb_grow_large_region(&desc->large_page_addr, &desc->large_page_mask, addr, size);
 }
 
 static inline void tlb_set_compare(CPUTLBEntryFull *full, CPUTLBEntry *ent,
@@ -1280,6 +1393,9 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
     } else {
         sz = (hwaddr)1 << full->lg_page_size;
         tlb_add_large_page(cpu, mmu_idx, addr, sz);
+        if (full->attrs.target_tlb_bit0) {
+            tlb_grow_large_region(&desc->glarge_page_addr, &desc->glarge_page_mask, addr, sz);
+        }
     }
     addr_page = addr & TARGET_PAGE_MASK;
     paddr_page = full->phys_addr & TARGET_PAGE_MASK;
@@ -1423,6 +1539,8 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
     tlb_n_used_entries_inc(cpu, mmu_idx);
     if (full->attrs.target_tlb_bit0) {
         bb_glist_add(cpu, mmu_idx, addr_page);
+    } else {
+        bb_ng_add(cpu, mmu_idx, index);
     }
     qemu_spin_unlock(&tlb->c.lock);
 }
