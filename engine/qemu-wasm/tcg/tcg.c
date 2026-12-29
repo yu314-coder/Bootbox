@@ -6352,7 +6352,7 @@ uint8_t *tcg_out_import_entry(TCGContext *s, uint8_t* wasm_blob_ptr, int i, int 
  * TBs outside the region. Only a direct jump whose live slot still holds the member it was
  * linked to at assembly time turns into `sel = j; br $R`.
  */
-#define BB_REGION_MAX 8
+#define BB_REGION_MAX 16
 #define BB_REGION_ARENA (768 * 1024)
 struct bb_region_member {
     uint32_t tb;                 /* the live TB's code address */
@@ -6360,6 +6360,8 @@ struct bb_region_member {
     uint32_t code_off, code_len; /* prologue + body in the arena */
     uint32_t body_off;           /* the body (patch offsets are relative to it) */
     uint32_t helper_base, patch_base, npatch;
+    bool fp;                     /* has float/SIMD locals */
+    uint32_t gc_base, ngc;       /* its register loads and stores (gcache) */
 };
 static __thread struct {
     int n;
@@ -6375,10 +6377,19 @@ static __thread struct {
     uint32_t nhelpers;
     struct bb_rpatch *patch;
     uint32_t npatch;
+    struct bb_gcent *gc;
+    uint32_t ngc;
+    bool gc_bad;
     uint8_t *out;
 } bbr;
 #define BB_REGION_OUT (BB_REGION_ARENA + BB_REGION_MAX * (WASM_HELPER_ADDED_TYPES_SECTION_MAX + \
                        WASM_NUM_HELPER_FUNCS_MAX * 16) + 4096)
+
+uint32_t bb_region_target(int i, int n);
+uint32_t bb_region_target(int i, int n)
+{
+    return bbr.m[i].target[n];
+}
 
 bool bb_region_begin(void)
 {
@@ -6388,14 +6399,16 @@ bool bb_region_begin(void)
         bbr.helpers = g_try_malloc(BB_REGION_MAX * WASM_NUM_HELPER_FUNCS_MAX * sizeof(uint32_t));
         bbr.patch = g_try_malloc(BB_REGION_MAX * BB_RPATCH_MAX * sizeof(struct bb_rpatch));
         bbr.out = g_try_malloc(BB_REGION_OUT);
-        if (!bbr.arena || !bbr.types || !bbr.helpers || !bbr.patch || !bbr.out) {
+        bbr.gc = g_try_malloc(BB_REGION_MAX * GC_PATCH_MAX * sizeof(struct bb_gcent));
+        if (!bbr.gc || !bbr.arena || !bbr.types || !bbr.helpers || !bbr.patch || !bbr.out) {
             return false;
         }
     }
     bbr.n = 0;
     bbr.fp = bbr.xc = false;
     bbr.nfp = 0;
-    bbr.arena_len = bbr.types_len = bbr.nhelpers = bbr.npatch = 0;
+    bbr.arena_len = bbr.types_len = bbr.nhelpers = bbr.npatch = bbr.ngc = 0;
+    bbr.gc_bad = !bb_gcache;
     return true;
 }
 
@@ -6465,8 +6478,17 @@ bool bb_region_capture(uint32_t tb, uint32_t t0, uint32_t t1)
     m->npatch = bb_rpatch_n;
     memcpy(bbr.patch + bbr.npatch, bb_rpatch, bb_rpatch_n * sizeof(struct bb_rpatch));
     bbr.npatch += bb_rpatch_n;
+    m->gc_base = bbr.ngc;
+    m->ngc = bb_gcent_n;
+    if (bb_gcent_n > GC_PATCH_MAX) {
+        bbr.gc_bad = true;
+        m->ngc = GC_PATCH_MAX;
+    }
+    memcpy(bbr.gc + bbr.ngc, bb_gcent, m->ngc * sizeof(struct bb_gcent));
+    bbr.ngc += m->ngc;
     bbr.fp |= wasm_fp_locals;
-    bbr.nfp += wasm_fp_locals != 0;
+    m->fp = wasm_fp_locals != 0;
+    bbr.nfp += m->fp;
     bbr.xc |= wasm_xc_locals;
     bbr.n++;
     return true;
@@ -6514,6 +6536,15 @@ uint32_t bb_region_ind_site(int i, int n)
     struct bb_rpatch *r = bb_region_ind_patch(i, n);
     return r ? bbr.m[i].tb + r->tci_off : 0;
 }
+void bb_region_ind_more(int i, int n, int m, uint32_t target);
+void bb_region_ind_more(int i, int n, int m, uint32_t target)
+{
+    struct bb_rpatch *r = bb_region_ind_patch(i, n);
+    if (r && r + 1 + m < &bbr.patch[bbr.m[i].patch_base + bbr.m[i].npatch] &&
+        r[1 + m].kind == BB_RPATCH_GOTO && r[1 + m].which == 3) {
+        r[1 + m].target = target;           /* the hooks right behind the site's own */
+    }
+}
 void bb_region_ind_set(int i, int n, uint32_t target, uint32_t tbs, uint32_t ent_off, uint64_t pc,
                        uint32_t tflags, uint64_t tcs, int inl)
 {
@@ -6540,14 +6571,253 @@ static uint8_t *bb_out_uleb5(uint8_t *p, uint32_t v)
 
 /* Assemble the captured members into one module. Returns its bytes (valid until the next
  * region on this thread) or NULL; the helper table indices to import go to *helpers / *nh. */
+#define GC_LOCAL_BASE 54     /* after the locals of mod_header_d_locals_xc */
+static int bb_region_member_idx(uint32_t t)
+{
+    for (int x = 0; t && x < bbr.n; x++) {
+        if (bbr.m[x].tb == t) {
+            return x;
+        }
+    }
+    return -1;
+}
+
+/*
+ * gcache: a region that loops without a helper that may write the registers on the way keeps the
+ * registers its members read in locals. Rewrites the recorded loads and stores; returns the number
+ * of locals, their env offsets in off[] (bit 31: 32-bit). 0: the region keeps its memory accesses.
+ */
+uint32_t bb_gc_stats[4] __attribute__((used)) = { 0x47434348 };  /* [1] regions with it, [2] locals, [3] loads replaced */
+__thread int bb_region_ngc;  /* locals in the region just built */
+static uint8_t *bb_out_l2(uint8_t *p, uint8_t op, uint32_t local)
+{
+    *p++ = op; *p++ = 0x80 | (local & 0x7f); *p++ = local >> 7;
+    return p;
+}
+
+/* ldpage: turn on the loads of the members in `on`, three locals each from `base`. Returns how many */
+static int bb_region_ldpage(uint32_t on, uint32_t base)
+{
+    int n = 0;
+
+    for (int i = 0; i < bbr.n; i++) {
+        struct bb_region_member *m = &bbr.m[i];
+        for (uint32_t x = 0; (on >> i & 1) && x + 2 < m->ngc; x++) {
+            struct bb_gcent *e = &bbr.gc[m->gc_base + x], *hit = NULL, *upd = NULL;
+            if (e->kind != 5 || n >= BB_LDPAGE_SITES) {
+                continue;
+            }
+            for (uint32_t y = x + 1; y < m->ngc && !upd; y++) {      /* the lookup's own entries lie between */
+                struct bb_gcent *f = &bbr.gc[m->gc_base + y];
+                if (f->kind == 6 && !hit) {
+                    hit = f;
+                } else if (f->kind == 7) {
+                    upd = f;
+                }
+            }
+            if (!hit || !upd) {
+                continue;
+            }
+            uint8_t *b = bbr.arena + m->body_off, *p = b + e->off;
+            uint32_t tag = base + 3 * n, add = tag + 1, cnt = tag + 2, max = 4096 - (1 << e->idx);
+            /* addr - tag <=u 4096 - size */
+            *p++ = 0x20; *p++ = e->reg;
+            p = bb_out_l2(p, 0x20, tag);
+            *p++ = 0x7d;
+            *p++ = 0x42; *p++ = 0x80 | (max & 0x7f); *p++ = max >> 7;
+            *p++ = 0x58;
+            tcg_debug_assert(p == b + e->off + BB_LDPAGE_LA);
+            p = b + hit->off;
+            *p++ = 0x20; *p++ = e->reg;
+            p = bb_out_l2(p, 0x20, add);
+            *p++ = 0x7c; *p++ = 0x21; *p++ = TMP64_0_IDX;
+            p = b + upd->off;
+            p = bb_out_l2(p, 0x20, cnt);
+            *p++ = 0x42; *p++ = 0x80 | (BB_LDPAGE_MAX & 0x7f); *p++ = BB_LDPAGE_MAX >> 7;
+            *p++ = 0x54; *p++ = 0x04; *p++ = 0x40;
+            p = bb_out_l2(p, 0x20, cnt);
+            *p++ = 0x42; *p++ = 1; *p++ = 0x7c;
+            p = bb_out_l2(p, 0x21, cnt);
+            *p++ = 0x20; *p++ = e->reg; *p++ = 0x42; *p++ = 0x80; *p++ = 0x60; *p++ = 0x83;  /* & -4096 */
+            p = bb_out_l2(p, 0x21, tag);
+            *p++ = 0x20; *p++ = TMP64_0_IDX; *p++ = 0x20; *p++ = e->reg; *p++ = 0x7d;
+            p = bb_out_l2(p, 0x21, add);
+            *p++ = 0x0b;
+            tcg_debug_assert(p == b + upd->off + BB_LDPAGE_LC);
+            n++;
+        }
+    }
+    return n;
+}
+
+static int bb_region_gcache(uint32_t *off, uint32_t *all)
+{
+    int8_t local[GC_MAX];
+    int n = 0;
+    uint32_t reach[BB_REGION_MAX] = { 0 }, far[BB_REGION_MAX] = { 0 }, cyc = 0;
+    int ncyc = 0, nfp = 0;
+
+    *all = 0;
+    if (bbr.gc_bad) {
+        return 0;
+    }
+    /* the members on a loop of direct jumps */
+    for (int i = 0; i < bbr.n; i++) {
+        for (int w = 0; w < 2; w++) {
+            int j = bb_region_member_idx(bbr.m[i].target[w]);
+            reach[i] |= j >= 0 ? 1u << j : 0;
+        }
+        far[i] = reach[i];
+        for (uint32_t x = 0; x < bbr.m[i].npatch; x++) {
+            struct bb_rpatch *r = &bbr.patch[bbr.m[i].patch_base + x];
+            int j = r->kind == BB_RPATCH_GOTO && r->which >= 2 ? bb_region_member_idx(r->target) : -1;
+            far[i] |= j >= 0 ? 1u << j : 0;
+        }
+    }
+    for (int v = 0; v < bbr.n; v++) {
+        for (int i = 0; i < bbr.n; i++) {
+            reach[i] |= reach[i] >> v & 1 ? reach[v] : 0;
+            far[i] |= far[i] >> v & 1 ? far[v] : 0;
+        }
+    }
+    for (int i = 0; i < bbr.n; i++) {
+        *all |= far[i] & (1u << i);             /* on any loop, one through indirect jumps too */
+        if (reach[i] >> i & 1) {
+            cyc |= 1u << i;
+            ncyc++;
+            nfp += bbr.m[i].fp;
+        }
+    }
+    /*
+     * Not where it costs more than it saves: a store to a local on top of the store to memory, and a
+     * reload after anything that leaves the locals behind. Measured slower: float code, a helper on the
+     * way (even one that rarely runs), loops that go through indirect jumps.
+     */
+    if (!cyc || 2 * nfp >= ncyc) {
+        return 0;
+    }
+    for (int i = 0; i < bbr.n; i++) {
+        struct bb_region_member *m = &bbr.m[i];
+        for (uint32_t x = 0; cyc >> i & 1 && x < m->ngc; x++) {
+            if (bbr.gc[m->gc_base + x].kind == 3) {
+                return 0;
+            }
+        }
+    }
+    memset(local, -1, sizeof(local));
+    for (int i = 0; i < bbr.n; i++) {
+        struct bb_region_member *m = &bbr.m[i];
+        for (uint32_t x = 0; x < m->ngc; x++) {
+            struct bb_gcent *e = &bbr.gc[m->gc_base + x];
+            if (e->kind == 0 && local[e->idx] < 0) {
+                local[e->idx] = n;
+                off[n++] = bb_gc_off[e->idx];
+            }
+        }
+    }
+    if (!n) {
+        return 0;
+    }
+    for (int i = 0; i < bbr.n; i++) {
+        struct bb_region_member *m = &bbr.m[i];
+        for (uint32_t x = 0; x < m->ngc; x++) {
+            struct bb_gcent *e = &bbr.gc[m->gc_base + x];
+            uint8_t *p = bbr.arena + m->body_off + e->off;
+            if (e->kind > 2) {
+                continue;
+            }
+            if (local[e->idx] < 0) {
+                continue;                           /* stored only: the gap stays blank */
+            }
+            uint8_t l = GC_LOCAL_BASE + local[e->idx];
+            if (e->kind == 0) {                     /* the address is on the stack */
+                memset(p, 0x01, e->len);
+                p[0] = 0x1a; p[1] = 0x20; p[2] = l;
+                bb_gc_stats[3]++;
+            } else {
+                *p++ = 0x20; *p++ = e->reg;
+                if (e->kind == 2) {                 /* loads of 32-bit globals zero-extend */
+                    *p++ = 0xa7; *p++ = 0xad;
+                }
+                *p++ = 0x21; *p++ = l;
+            }
+        }
+    }
+    bb_gc_stats[1]++;
+    bb_gc_stats[2] += n;
+    return n;
+}
+
+/* Fill in one jump from member i to member j. quick: to j's entry behind its prologue; else through the
+ * region's loop top to entry sel. up = extra blocks around the jump. */
+static void bb_region_hop(uint8_t *b, const struct bb_rhop *h, int i, int j, int k, bool fast, bool quick,
+                          uint32_t sel, uint32_t up)
+{
+    /* from the hook's `if`: the member's block and its loop, then the later members' blocks (in a fast
+     * region two for each: its full entry, then its quick one), then the region loop */
+    uint32_t depth = (bb_fast_hop ? 3 : 4) + up;
+    if (quick) {
+        /* do_init is 0 already; ctx.tb_ptr is right too when a block jumps to itself */
+        uint32_t from = j == i ? h->tbptr : h->doinit;
+        memset(b + from, 0x01, h->end - from);
+        depth += j == i ? -1 : j > i ? 2 * (j - i) - 1 : 2 * (k - 1 - i);
+    } else {
+        depth += (fast ? 2 : 1) * (k - 1 - i);
+    }
+    b[h->sel] = 0x80 | sel;
+    b[h->sel + 1] = 0;
+    b[h->br] = 0x80 | (depth & 0x7f);
+    b[h->br + 1] = depth >> 7;
+}
+
 int bb_region_members = 1;   /* /bootbox-tune regmem=0: only the head of a region can be entered */
+__thread uint32_t bb_region_link;   /* address of the `broken` word of the region being built, 0: none */
 uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
 {
     int k = bbr.n;
     if (k < 1 || bbr.nhelpers >= 16384) {
         return NULL;
     }
-    bool fast = bb_fast_hop && k > 1 && (bb_fast_hop > 1 || 2 * bbr.nfp < k);
+    uint32_t gcoff[GC_MAX];
+    uint32_t loop;
+    int ngc = bb_region_gcache(gcoff, &loop);
+    /* locals from GC_LOCAL_BASE: the registers, `dirty`, `broken`, three per load */
+    int nld = bb_region_ldpage(loop, GC_LOCAL_BASE + ngc + 2);
+    bool cached = ngc || nld;
+    bb_region_ngc = cached;
+    for (int i = 0; i < k && cached; i++) {
+        struct bb_region_member *m = &bbr.m[i];
+        for (uint32_t x = 0; x < m->ngc; x++) {
+            struct bb_gcent *e = &bbr.gc[m->gc_base + x];
+            if (e->kind == 3) {                 /* dirty = 1 */
+                uint8_t *g = bbr.arena + m->body_off + e->off;
+                *g++ = 0x42; *g++ = 1; *g++ = 0x21; *g++ = GC_LOCAL_BASE + ngc;
+            }
+        }
+    }
+    /* can_do_io: cleared once on the way in, unless a member also sets it */
+    bool cdi = !bbr.gc_bad;
+    for (int pass = 0; pass < 2 && cdi; pass++) {
+        for (int i = 0; i < k; i++) {
+            struct bb_region_member *m = &bbr.m[i];
+            int seen = 0;
+            for (uint32_t x = 0; x < m->ngc; x++) {
+                struct bb_gcent *e = &bbr.gc[m->gc_base + x];
+                if (e->kind != 4) {
+                    continue;
+                }
+                if (pass) {
+                    memset(bbr.arena + m->body_off + e->off, 0x01, e->len);
+                } else if (e->idx || ++seen > 1) {
+                    cdi = false;
+                }
+            }
+        }
+    }
+    bool fast = bb_fast_hop && (k > 1 || ngc) && (bb_fast_hop > 1 || 2 * bbr.nfp < k);
+    /* the br_table has a second entry per member: past its prologue (fast), or the same place but
+     * without the reload of the cached registers */
+    bool twice = fast || cached;
     /* the places that depend on the region */
     for (int i = 0; i < k; i++) {
         struct bb_region_member *m = &bbr.m[i];
@@ -6561,35 +6831,32 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
             } else if (r->kind == BB_RPATCH_IND) {
                 continue;           /* enabled from its goto_ptr's patch below */
             } else {
-                uint32_t t = r->which == 2 ? r->target : m->target[r->which & 1];
-                int j = -1;
-                for (int x = 0; t && x < k; x++) {
-                    if (bbr.m[x].tb == t) {
-                        j = x;
-                    }
-                }
-                if (j < 0 || (j == i && !fast)) {
+                uint32_t t = r->which >= 2 ? r->target : m->target[r->which & 1];
+                int j = bb_region_member_idx(t);
+                if (j < 0 || (j == i && !fast && !r->stale) || (r->link && !bb_region_link)) {
                     continue;       /* stays inert */
                 }
-                uint32_t depth = 4 + (k - 1 - i);
-                uint32_t sel = j;
-                if (bb_fast_hop) {
-                    b[r->off4] = !fast;
+                uint8_t *c = b + r->off;
+                if (r->link) {
+                    *c++ = 0x41; c = bb_out_sleb5(c, (int32_t)t);
+                    *c++ = 0x21; *c++ = TMP32_LOCAL_0_IDX;
+                    *c++ = 0x20; *c++ = GC_LOCAL_BASE + ngc + 1; *c++ = 0x50;
+                } else {
+                    *c++ = 0x20; *c++ = TMP32_LOCAL_0_IDX;
+                    *c++ = 0x41; c = bb_out_sleb5(c, (int32_t)t);
+                    *c++ = 0x46;
                 }
-                if (bb_fast_hop && !fast) {
-                    depth -= r->which == 2;
-                } else if (fast) {
-                    /* in member i's scope: its own loop, then two blocks per later member (its
-                     * full entry, then its fast one), then the region loop */
-                    depth = (r->which == 2 ? 3 : 4) +
-                            (j == i ? -1 : j > i ? 2 * (j - i) - 1 : 2 * (k - 1 - i));
-                    sel = k + j;
+                if (cached && r->stale) {
+                    /* a helper may have changed the registers: reload them on the way, unless none ran */
+                    bb_region_hop(b, &r->hop[0], i, j, k, fast, false, j, 0);
+                    if (fast) {
+                        c = b + r->off8;
+                        *c++ = 0x20; *c++ = GC_LOCAL_BASE + ngc; *c++ = 0x50;
+                        bb_region_hop(b, &r->hop[1], i, j, k, true, true, k + j, 1);
+                    }
+                } else {
+                    bb_region_hop(b, &r->hop[0], i, j, k, fast, fast, twice ? k + j : j, 0);
                 }
-                bb_out_sleb5(b + r->off, (int32_t)t);
-                b[r->off2] = 0x80 | sel;
-                b[r->off2 + 1] = 0;
-                b[r->off3] = 0x80 | (depth & 0x7f);
-                b[r->off3 + 1] = depth >> 7;
                 if (r->which == 2 && r->inl && r->val && r->val <= m->npatch) {
                     /* the lookup itself: this jump's predicted TB, answered in place */
                     struct bb_rpatch *q = &bbr.patch[m->patch_base + r->val - 1];
@@ -6649,7 +6916,13 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
     memcpy(p, mod_header_d_sizes, sizeof(mod_header_d_sizes));
     p += sizeof(mod_header_d_sizes);
     uint8_t *func = p;
-    if (bbr.xc) {
+    if (cached || bb_region_link) {
+        memcpy(p, mod_header_d_locals_xc, sizeof(mod_header_d_locals_xc));
+        *p += 1;
+        p += sizeof(mod_header_d_locals_xc);
+        uint32_t nl = ngc + 2 + 3 * nld;            /* the registers, `dirty`, `broken`, the loads */
+        *p++ = 0x80 | (nl & 0x7f); *p++ = nl >> 7; *p++ = 0x7e;
+    } else if (bbr.xc) {
         memcpy(p, mod_header_d_locals_xc, sizeof(mod_header_d_locals_xc));
         p += sizeof(mod_header_d_locals_xc);
     } else if (bbr.fp) {
@@ -6684,18 +6957,63 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
             *p++ = 0x0b;
         }
     }
+    if (cdi) {
+        *p++ = 0x20; *p++ = 0x00; *p++ = 0x28; *p++ = 0; *p++ = ENV_OFF;
+        *p++ = 0x41;
+        p = bb_out_sleb5(p, (int32_t)offsetof(CPUNegativeOffsetState, can_do_io) -
+                            (int32_t)sizeof(CPUNegativeOffsetState));
+        *p++ = 0x6a;
+        *p++ = 0x41; *p++ = 0;
+        *p++ = 0x3a; *p++ = 0; *p++ = 0;
+    }
+    if (bb_region_link) {                           /* broken = the region's word */
+        *p++ = 0x41;
+        p = bb_out_sleb5(p, (int32_t)bb_region_link);
+        *p++ = 0x35; *p++ = 2; *p++ = 0;
+        *p++ = 0x21; *p++ = GC_LOCAL_BASE + ngc + 1;
+    }
     *p++ = 0x03; *p++ = 0x40;                       /* loop $R */
+    if (cached) {                                   /* sel < k: the cached registers from env, no pages */
+        *p++ = 0x20; *p++ = TMP32_LOCAL_ENV_IDX;
+        *p++ = 0x41; *p++ = k;
+        *p++ = 0x49; *p++ = 0x04; *p++ = 0x40;
+        for (int i = 0; i < ngc; i++) {
+            int32_t o = (int32_t)(gcoff[i] & 0x7fffffff) - GC_BIAS;
+            *p++ = 0x20; *p++ = 0x00; *p++ = 0x28; *p++ = 0; *p++ = ENV_OFF;
+            if (o < 0) {
+                *p++ = 0x41;
+                p = bb_out_sleb5(p, o);
+                *p++ = 0x6a;
+                o = 0;
+            }
+            *p++ = gcoff[i] >> 31 ? 0x35 : 0x29; *p++ = 0;
+            p = bb_out_uleb5(p, o);
+            *p++ = 0x21; *p++ = GC_LOCAL_BASE + i;
+        }
+        *p++ = 0x42; *p++ = 0; *p++ = 0x21; *p++ = GC_LOCAL_BASE + ngc;
+        for (int i = 0; i < nld; i++) {
+            uint32_t tag = GC_LOCAL_BASE + ngc + 2 + 3 * i;
+            *p++ = 0x42;                            /* 1 << 63: no guest address is near it */
+            memset(p, 0x80, 9);
+            p += 9;
+            *p++ = 0x7f;
+            p = bb_out_l2(p, 0x21, tag);
+            *p++ = 0x42; *p++ = 0;
+            p = bb_out_l2(p, 0x21, tag + 2);
+        }
+        *p++ = 0x0b;
+    }
     for (int i = 0; i < (fast ? 2 * k : k); i++) {
         *p++ = 0x02; *p++ = 0x40;                   /* block */
     }
     *p++ = 0x20; *p++ = TMP32_LOCAL_ENV_IDX;        /* local.get sel */
-    if (fast) {                                     /* 0..k-1: full entries, k..2k-1: fast ones */
+    if (twice) {                                    /* 0..k-1: full entries, k..2k-1: the others */
         *p++ = 0x0e; *p++ = 2 * k;
         for (int i = 0; i < k; i++) {
-            *p++ = 2 * i;
+            *p++ = fast ? 2 * i : i;
         }
         for (int i = 0; i < k; i++) {
-            *p++ = 2 * i + 1;
+            *p++ = fast ? 2 * i + 1 : i;
         }
     } else {
         *p++ = 0x0e; *p++ = k;                      /* br_table 0 .. k-1, default 0 */
@@ -7025,6 +7343,7 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
 #if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
     sub_buf_ptr = sub_buf;
     tcg_out_init();
+    gc_scan(s);             /* gcache */
     wasm_xc_scan(s);        /* xmmcache: env offsets of the helper calls' pointer arguments */
     num_helper_funcs = 0;
     wasm_block_idx = 0;

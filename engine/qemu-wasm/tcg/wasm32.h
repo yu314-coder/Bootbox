@@ -120,7 +120,8 @@ typedef struct WasmTbState {
 } WasmTbState;
 extern const WasmTbState *wasm32_tb_state;
 /* Last target of each interpreted indirect jump, keyed by the address just after its goto_ptr. */
-struct bb_ind_site { uint32_t site, target; uint64_t pc; };
+#define BB_IND_MORE 3
+struct bb_ind_site { uint32_t site, target; uint64_t pc; uint32_t more[BB_IND_MORE]; };  /* more: earlier targets */
 #define BB_IND_TAB 8192
 extern struct bb_ind_site bb_ind_tab[BB_IND_TAB];
 extern __thread uint64_t bb_last_lookup_pc;   /* pc of this thread's last helper_lookup_tb_ptr */

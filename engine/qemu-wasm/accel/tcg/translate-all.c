@@ -506,6 +506,7 @@ bool bb_region_capture(uint32_t tb, uint32_t t0, uint32_t t1);
 uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh);
 #include "../../tcg/wasm32.h"
 uint32_t bb_region_ind_site(int i, int n);
+void bb_region_ind_more(int i, int n, int m, uint32_t target);
 void bb_region_ind_set(int i, int n, uint32_t target, uint32_t tbs, uint32_t ent_off, uint64_t pc,
                        uint32_t tflags, uint64_t tcs, int inl);
 uint32_t bb_jc_entry_off(vaddr pc);
@@ -529,6 +530,19 @@ static uint32_t bb_tb_slot(const TranslationBlock *tb, int n)
  * TB is of the kind the target described (wasm32_tb_state) and is what a lookup at the recorded pc
  * would be allowed to return, the member may also answer the lookup itself (see tcg_wasm_out_lookup_inline).
  */
+/* m-th other target of that jump (0 = none, or no longer a live TB) */
+static uint32_t bb_region_ind_other(int i, int n, int m)
+{
+    uint32_t site = bb_region_ind_site(i, n);
+    if (!site) {
+        return 0;
+    }
+    struct bb_ind_site e = bb_ind_tab[(site >> 2) & (BB_IND_TAB - 1)];
+    uint32_t t = e.site == site ? e.more[m] : 0;
+    const TranslationBlock *tb = t ? tcg_tb_lookup(t) : NULL;
+    return tb && (uint32_t)(uintptr_t)tb->tc.ptr == t && !(tb->cflags & CF_INVALID) ? t : 0;
+}
+
 static uint32_t bb_region_ind_target(CPUState *cpu, int i, int n)
 {
     uint32_t site = bb_region_ind_site(i, n);
@@ -548,7 +562,8 @@ static uint32_t bb_region_ind_target(CPUState *cpu, int i, int n)
     int inl = d && (tb->cflags & CF_PCREL) && tb_cflags(tb) == bb_curr_cflags(cpu) &&
               (tb->flags & d->need_set) == d->need_set && !(tb->flags & d->need_clr) &&
               (d->cs_off >= 0 || tb->cs_base == 0) &&
-              ((e.pc ^ tb_page_addr0(tb)) & ~TARGET_PAGE_MASK) == 0;
+              ((e.pc ^ tb_page_addr0(tb)) & ~TARGET_PAGE_MASK) == 0 &&
+              !bb_region_ind_other(i, n, 0);    /* several targets: the jump cache answers better */
     bb_region_ind_set(i, n, e.target, (uint32_t)(uintptr_t)tb, bb_jc_entry_off(e.pc), e.pc,
                       tb->flags, tb->cs_base, inl);
     qatomic_inc(&bb_region_stats[6]);
@@ -559,11 +574,101 @@ static uint32_t bb_region_ind_target(CPUState *cpu, int i, int n)
 }
 
 /*
+ * onelink (see bb_one_link in tcg-target.c.inc): every TB lists the regions that jump on from it inside
+ * (tb->bb_links), so the unlinking of one of those jumps finds the regions' `broken` words. The pool
+ * starts over after a tb_flush: no region from before one runs again. When it is full a region simply
+ * has no word and compares the slots.
+ */
+struct bb_link { uint32_t next, word; };      /* word: address of the region's word, + 0/1 = which jump */
+#define BB_LINK_POOL (512 * 1024)
+static uint32_t bb_link_pool[BB_LINK_POOL];
+static uint32_t bb_link_used, bb_link_gen;
+static QemuMutex bb_link_lock;
+uint32_t bb_link_stats[4] __attribute__((used)) = { 0x4b4e4c42 };  /* [1] regions, [2] broken, [3] pool full */
+extern __thread uint32_t bb_region_link;
+uint32_t bb_region_target(int i, int n);
+
+static void __attribute__((constructor)) bb_link_init(void)
+{
+    qemu_mutex_init(&bb_link_lock);
+}
+
+/* the region just captured: give it a word and list it with its members */
+static uint32_t bb_links_register(void)
+{
+    extern int bb_one_link;
+    uint32_t gen = bb_tb_flush_gen();
+    int k = bb_region_count();
+
+    if (!bb_one_link) {
+        return 0;
+    }
+    qemu_mutex_lock(&bb_link_lock);
+    if (gen != bb_link_gen) {
+        bb_link_gen = gen;
+        bb_link_used = 0;
+    }
+    uint32_t at = bb_link_used;
+    if (at + 2 + 4 * k > BB_LINK_POOL) {
+        bb_link_stats[3]++;
+        qemu_mutex_unlock(&bb_link_lock);
+        return 0;
+    }
+    bb_link_used += 2 + 4 * k;                 /* the word (and padding), then two links per member */
+    bb_link_stats[1]++;
+    qemu_mutex_unlock(&bb_link_lock);
+
+    uint32_t *word = &bb_link_pool[at];
+    struct bb_link *l = (struct bb_link *)&bb_link_pool[at + 2];
+    qatomic_set(word, 0);
+    for (int i = 0; i < k; i++) {
+        TranslationBlock *tb = tcg_tb_lookup(bb_region_member_tb(i));
+        for (int n = 0; n < 2; n++) {
+            uint32_t t = bb_region_target(i, n), old;
+            if (!t || !bb_region_has(t)) {
+                continue;
+            }
+            l->word = (uint32_t)(uintptr_t)word | n;
+            do {
+                old = qatomic_read(&tb->bb_links);
+                l->next = old;
+            } while (qatomic_cmpxchg(&tb->bb_links, old, (uint32_t)(uintptr_t)l) != old);
+            l++;
+            smp_mb();                          /* pairs with bb_links_broken: one of the two sees the other */
+            if (bb_tb_slot(tb, n) != t) {
+                qatomic_set(word, 1);
+            }
+        }
+    }
+    return (uint32_t)(uintptr_t)word;
+}
+
+/* jump n of tb was just unlinked. Returns whether a region relied on it: every vCPU must leave its code */
+bool bb_links_broken(TranslationBlock *tb, int n);
+bool bb_links_broken(TranslationBlock *tb, int n)
+{
+    bool any = false;
+
+    smp_mb();
+    for (uint32_t p = qatomic_read(&tb->bb_links); p; p = ((struct bb_link *)(uintptr_t)p)->next) {
+        uint32_t w = ((struct bb_link *)(uintptr_t)p)->word;
+        if ((w & 1) == n) {
+            uint32_t *word = (uint32_t *)(uintptr_t)(w & ~1u);
+            if (!qatomic_xchg(word, 1)) {
+                qatomic_inc(&bb_link_stats[2]);
+            }
+            any = true;
+        }
+    }
+    return any;
+}
+
+/*
  * Build the region module of the hot TB at tc_ptr (about to run on this vCPU): the TB itself and,
  * breadth first, the TBs its direct jumps are linked to, up to kmax. NULL when the TB itself
  * cannot be re-translated; a successor that cannot is simply left out.
  */
-uint8_t *bb_region_compile(CPUState *cpu, const void *tc_ptr, int kmax,
+static uint8_t *bb_region_compile1(CPUState *cpu, const void *tc_ptr, int kmax,
                            uint32_t *len, uint32_t **helpers, uint32_t *nh)
 {
     CPUArchState *env = cpu_env(cpu);
@@ -612,9 +717,22 @@ uint8_t *bb_region_compile(CPUState *cpu, const void *tc_ptr, int kmax,
                     const TranslationBlock *ttb = tcg_tb_lookup(t);
                     bb_region_capture(t, bb_tb_slot(ttb, 0), bb_tb_slot(ttb, 1));
                 }
+                for (int m = 0; t && m < BB_IND_MORE; m++) {
+                    uint32_t o = bb_region_ind_other(i, n, m);
+                    if (!o || o == t) {
+                        continue;
+                    }
+                    if (wasm_region_ind == 4 && bb_region_count() < kmax && !bb_region_has(o) &&
+                        bb_tb_regen_member(cpu, (const void *)(uintptr_t)o, pc)) {
+                        const TranslationBlock *ttb = tcg_tb_lookup(o);
+                        bb_region_capture(o, bb_tb_slot(ttb, 0), bb_tb_slot(ttb, 1));
+                    }
+                    bb_region_ind_more(i, n, m, o);
+                }
             }
         }
     }
+    bb_region_link = bb_links_register();
     uint8_t *mod = bb_region_build(len, helpers, nh);
     if (!mod) {
         qatomic_inc(&bb_region_stats[5]);
@@ -622,6 +740,22 @@ uint8_t *bb_region_compile(CPUState *cpu, const void *tc_ptr, int kmax,
     }
     qatomic_inc(&bb_region_stats[1]);
     qatomic_add(&bb_region_stats[2], bb_region_count());
+    return mod;
+}
+
+void *bb_tb_code_ptr(uintptr_t tb);
+void *bb_tb_code_ptr(uintptr_t tb)
+{
+    return (void *)((const TranslationBlock *)tb)->tc.ptr;
+}
+
+uint8_t *bb_region_compile(CPUState *cpu, const void *tc_ptr, int kmax,
+                           uint32_t *len, uint32_t **helpers, uint32_t *nh)
+{
+    extern __thread bool bb_gc_region;      /* tcg-target.c.inc: gcache */
+    bb_gc_region = true;
+    uint8_t *mod = bb_region_compile1(cpu, tc_ptr, kmax, len, helpers, nh);
+    bb_gc_region = false;
     return mod;
 }
 #endif
@@ -863,6 +997,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
     /* init jump list */
     qemu_spin_init(&tb->jmp_lock);
     tb->jmp_list_head = (uintptr_t)NULL;
+    tb->bb_links = 0;
     tb->jmp_list_next[0] = (uintptr_t)NULL;
     tb->jmp_list_next[1] = (uintptr_t)NULL;
     tb->jmp_dest[0] = (uintptr_t)NULL;

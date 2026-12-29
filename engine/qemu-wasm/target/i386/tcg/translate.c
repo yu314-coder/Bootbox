@@ -2610,7 +2610,7 @@ static void gen_jcc(DisasContext *s, int b, int diff)
  */
 #if defined(TARGET_X86_64)
 #ifdef __EMSCRIPTEN__
-extern int bb_div_inline;           /* tcg/wasm32.c */
+extern int bb_div_inline, bb_ld_deopt;      /* tcg/wasm32.c */
 void bootbox_tune_init(void);
 static bool div_inline_on(void) { bootbox_tune_init(); return bb_div_inline > 0; }
 #else
@@ -2632,6 +2632,12 @@ static void gen_div_fast(DisasContext *s, MemOp ot, bool sgn,
         slow(tcg_env, s->T0);
         return;
     }
+#ifdef EMSCRIPTEN
+    if (ot == MO_32 && bb_div_inline == 1 && bb_ld_deopt) {
+        slow(tcg_env, s->T0);           /* the wasm backend divides in place (tcg_wasm_out_div_inline) */
+        return;
+    }
+#endif
     l_slow = gen_new_label();
     l_done = gen_new_label();
     num = tcg_temp_new();

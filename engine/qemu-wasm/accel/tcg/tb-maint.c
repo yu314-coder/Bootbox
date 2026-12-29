@@ -861,21 +861,35 @@ void tb_reset_jump(TranslationBlock *tb, int n)
 }
 
 /* remove any jumps to the TB */
+#if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
+bool bb_links_broken(TranslationBlock *tb, int n);     /* translate-all.c: onelink */
+#endif
 static inline void tb_jmp_unlink(TranslationBlock *dest)
 {
     TranslationBlock *tb;
+    bool kick = false;
     int n;
 
     qemu_spin_lock(&dest->jmp_lock);
 
     TB_FOR_EACH_JMP(dest, tb, n) {
         tb_reset_jump(tb, n);
+#if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
+        kick |= bb_links_broken(tb, n);
+#endif
         qatomic_and(&tb->jmp_dest[n], (uintptr_t)NULL | 1);
         /* No need to clear the list entry; setting the dest ptr is enough */
     }
     dest->jmp_list_head = (uintptr_t)NULL;
 
     qemu_spin_unlock(&dest->jmp_lock);
+
+    if (kick) {
+        CPUState *cpu;
+        CPU_FOREACH(cpu) {
+            qatomic_set(&cpu->neg.icount_decr.u16.high, -1);
+        }
+    }
 }
 
 #if !defined(CONFIG_TCG_INTERPRETER) && defined(EMSCRIPTEN)

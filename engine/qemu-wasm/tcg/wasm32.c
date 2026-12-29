@@ -202,7 +202,16 @@ struct bb_ind_site bb_ind_tab[BB_IND_TAB];
 __thread uint64_t bb_last_lookup_pc;
 #define BB_IND_RECORD(site_, target_) do { \
         struct bb_ind_site *e_ = &bb_ind_tab[((uint32_t)(uintptr_t)(site_) >> 2) & (BB_IND_TAB - 1)]; \
-        e_->site = (uint32_t)(uintptr_t)(site_); e_->target = (uint32_t)(uintptr_t)(target_); \
+        uint32_t t_ = (uint32_t)(uintptr_t)(target_); \
+        if (unlikely(e_->site != (uint32_t)(uintptr_t)(site_))) { \
+            e_->more[0] = e_->more[1] = e_->more[2] = 0; \
+        } else if (e_->target != t_) { \
+            uint32_t p_ = e_->target; \
+            for (int i_ = 0; i_ < BB_IND_MORE && p_ != t_; i_++) { \
+                uint32_t q_ = e_->more[i_]; e_->more[i_] = p_; p_ = q_; \
+            } \
+        } \
+        e_->site = (uint32_t)(uintptr_t)(site_); e_->target = t_; \
         e_->pc = bb_last_lookup_pc; \
     } while (0)
 
@@ -286,6 +295,8 @@ struct instance_info {
     int fidx;
     int used;
     uint32_t disp;      /* regtier: dispatcher entries of a block compiled alone (BB_DISP_DONE: no upgrade) */
+    uint16_t samples;   /* regsamp: interrupt requests that found the vCPU here */
+    uint16_t tries;     /* regions built for this block because of them */
 };
 #define BB_DISP_DONE 0xffffffffu
 QEMU_BUILD_BUG_ON(offsetof(struct instance_info, fidx) != 4);
@@ -340,6 +351,18 @@ int bb_region_count(void);
  * 2 passes instead of 6 - while the loops that gain from them (CoreMark +40%) are a few blocks.
  */
 int bb_region_tier;
+/*
+ * regsamp=N (0 = off): a loop that stays inside one compiled block, or in a chain of them, hardly ever
+ * comes back to the dispatcher, so entries alone never promoted the tightest loops. A block that is
+ * stopped by an interrupt request (the guest's timer, mostly) is a sample of where the time goes: N of
+ * these samples are worth regtier entries. A block that is already in a region may still be in a bad
+ * one: it joined the region of another block, or was built before its indirect jumps had been anywhere.
+ * So it gets a region of its own after 8 and again after 64 times as many samples.
+ */
+int bb_region_samples = 2;
+#define BB_REGION_TRIES 3
+extern __thread int bb_region_ngc;
+void *bb_tb_code_ptr(uintptr_t tb);     /* accel/tcg/translate-all.c */
 uint32_t bb_region_member_tb(int i);
 static double bb_st_last;
 static uint32_t bb_st_prev[8];
@@ -456,6 +479,7 @@ static void add_instance_running_local(int fidx, void *tb_ptr, bool member)
     instance_running[idx].fidx = fidx;
     instance_running[idx].used = 1;
     instance_running[idx].disp = member ? BB_DISP_DONE : 0;
+    instance_running[idx].samples = instance_running[idx].tries = 0;
 
     int tb_export_ptr = (uint32_t)tb_ptr + export_vec_off;
     *(uint32_t*)tb_export_ptr = (uint32_t)(&(instance_running[idx]));
@@ -2058,6 +2082,7 @@ int wasm_chain_nested;
 int wasm_chain_budget = WASM_CHAIN_BUDGET;
 int wasm_reg_locals = 1;
 int wasm_region_k;             /* /bootbox-tune region=K: TBs per region module (0 = off) */
+int wasm_region_hot = 16;      /* regionhot=K: the same for one built again because of regsamp */
 
 uint8_t *bb_region_compile(CPUState *cpu, const void *tc_ptr, int kmax,
                            uint32_t *len, uint32_t **helpers, uint32_t *nh);
@@ -2806,6 +2831,8 @@ void bootbox_tune_init(void)
                 qatomic_set(&bootbox_tsc_lockfree, v != 0);
             } else if (!strcmp(key, "fasttci")) {
                 wasm_fast_tci = v != 0;
+            } else if (!strcmp(key, "regionhot") && v >= 0 && v <= 16) {
+                wasm_region_hot = v;
             } else if (!strcmp(key, "region") && v >= 0 && v <= 8) {
                 wasm_region_k = v;
             } else if (!strcmp(key, "lazywasm")) {
@@ -2824,6 +2851,17 @@ void bootbox_tune_init(void)
                 bb_share_all = v != 0;
             } else if (!strcmp(key, "shareearly") && v >= 0) {
                 bb_share_early = v;
+            } else if (!strcmp(key, "regsamp") && v >= 0 && v <= 1000) {
+                bb_region_samples = v;
+            } else if (!strcmp(key, "gcache")) {
+                extern int bb_gcache;
+                bb_gcache = v < 0 || v > 2 ? 1 : v;
+            } else if (!strcmp(key, "ldpage")) {
+                extern int bb_ld_page;
+                bb_ld_page = v != 0;
+            } else if (!strcmp(key, "onelink")) {
+                extern int bb_one_link;
+                bb_one_link = v != 0;
             } else if (!strcmp(key, "fasthop")) {
                 extern int bb_fast_hop;   /* tcg-target.c.inc */
                 bb_fast_hop = v;          /* 2 = float regions too */
@@ -2911,7 +2949,7 @@ static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct in
     if (wasm_region_k <= 0 || !wasm_reg_locals || !wasm_tail_chain || !can_add_instance()) {
         return fidx;
     }
-    if (bb_share_on && bb_share_has(key, gen)) {
+    if (bb_share_on && e->tries < 2 && bb_share_has(key, gen)) {
         nf = instantiate_wasm(key, gen, 1);     /* another vCPU built the region already? */
         nmembers = nf > 0 ? bb_share_take_members((uint32_t)(uintptr_t)members, 16) : 0;
         if (nf > 0 && nmembers == 0) {
@@ -2920,10 +2958,10 @@ static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct in
         }
     }
     if (nf <= 0) {
-        uint8_t *rmod = bb_region_compile(env_cpu(env), tb, wasm_region_k, &rlen, &rh, &rnh);
+        uint8_t *rmod = bb_region_compile(env_cpu(env), tb, e->tries > 1 ? MAX(wasm_region_hot, wasm_region_k) : wasm_region_k, &rlen, &rh, &rnh);
         c->tb_ptr = tb;
-        if (!rmod || bb_region_count() < 2) {
-            return fidx;                        /* nothing to join it with */
+        if (!rmod || (bb_region_count() < 2 && !bb_region_ngc)) {
+            return fidx;                        /* nothing to join it with, not a loop */
         }
         int post = bb_share_on && tb_run_elsewhere(tb);
         for (int i = 0; i < bb_region_count() && i < 16; i++) {
@@ -2940,9 +2978,15 @@ static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct in
         bb_gc_mem_tick();
     }
     /* the region takes over this block's entry (the live count is unchanged: one out, one in) */
-    removeFunction_one(fidx);
-    if (fidx < fidx_refs_n) {
-        fidx_refs[fidx] = 0;
+    if (fidx < fidx_refs_n && fidx_refs[fidx] > 1) {
+        fidx_refs[fidx]--;                      /* other blocks still run in the old region */
+        instance_alive_local++;
+        qatomic_inc(&instance_alive_global);
+    } else {
+        removeFunction_one(fidx);
+        if (fidx < fidx_refs_n) {
+            fidx_refs[fidx] = 0;
+        }
     }
     e->fidx = nf;
     fidx_refs_set(nf, 1);
@@ -3002,6 +3046,17 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
             res = ((wasm_func_ptr)(fidx))(&ctx);
             if (ctx.deopt_ptr) {
                 res = tci_exec_deopt(env);
+            } else if ((res & TB_EXIT_MASK) == TB_EXIT_REQUESTED && (res & ~TB_EXIT_MASK) &&
+                       bb_region_tier && bb_region_samples) {
+                void *at = bb_tb_code_ptr(res & ~TB_EXIT_MASK);
+                if (get_instance_running_local(at) > 0) {
+                    struct instance_info *e = bb_instance_of(at);
+                    if (e->tries < BB_REGION_TRIES && ++e->samples >= bb_region_samples << (3 * e->tries)) {
+                        e->samples = 0;
+                        e->tries++;
+                        e->disp = bb_region_tier;           /* at its next entry */
+                    }
+                }
             }
         } else if (tb_wants_tci(*(int32_t*)tb_counter_ptr, ctx.tb_ptr)) {
             *(int32_t*)tb_counter_ptr += 1;

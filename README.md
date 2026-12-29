@@ -130,6 +130,14 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
+- **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers and the last
+  page it read stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
+  from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time
+  are compiled again in groups of up to 16. 32-bit divides run without a branch to a second path.
+  Six small test programs against build 18 (Mac): number loops about +20%, table lookups +10%, sorting +25-30%,
+  memory scans +20%, function calls 1.6 to 2.4 times as fast, float loops about the same. In two side-by-side
+  runs sysbench was +22% on one thread and +21% and +36% on four, and a Python loop took about 30% less time.
+  CPU-Z does not change.
 - **Shorter jumps between compiled blocks:** inside a group of blocks compiled together, a jump forward goes
   straight to its target and skips the target's entry code. It is used in groups where fewer than half of the
   blocks use float registers, because it slowed CPU-Z when used everywhere. sysbench about +11% on one thread
