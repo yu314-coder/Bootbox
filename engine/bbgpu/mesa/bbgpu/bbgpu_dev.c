@@ -275,10 +275,15 @@ bool bbgpu_fence_done(struct bbgpu_dev *d, uint32_t fence)
    return (int32_t)((*d->r_fence) - fence) >= 0;
 }
 
+static void kick(struct bbgpu_dev *d);
+
 void bbgpu_fence_wait(struct bbgpu_dev *d, uint32_t fence)
 {
    unsigned spins = 0;
    if (bbgpu_fence_done(d, fence)) return;
+   bbgpu_dev_lock(d);
+   if (d->kicked != d->head) kick(d);     /* a fence written by bbgpu_dev_fence */
+   bbgpu_dev_unlock(d);
    uint64_t t0 = prof_enabled() ? now_ns() : 0;
    while (!bbgpu_fence_done(d, fence)) {
       if ((*d->r_error) == BBGPU_ERR_GL || (*d->r_error) == BBGPU_ERR_RING)
@@ -345,12 +350,12 @@ void bbgpu_cmd(struct bbgpu_dev *d, uint32_t op, const uint32_t *payload, uint32
    bbgpu_dev_unlock(d);
 }
 
-uint32_t bbgpu_dev_flush(struct bbgpu_dev *d)
+static uint32_t dev_fence(struct bbgpu_dev *d, bool do_kick)
 {
    bbgpu_dev_lock(d);
    uint32_t id = ++d->next_fence;
    bbgpu_cmd(d, BBGPU_OP_FENCE, &id, 1);
-   kick(d);
+   if (do_kick) kick(d);
    d->last_submitted_fence = id;
    /* chunks allocated since the previous flush are released by this fence */
    for (int i = (int)d->nchunks - 1; i >= 0 && d->chunks[i].fence == 0; i--)
@@ -358,6 +363,9 @@ uint32_t bbgpu_dev_flush(struct bbgpu_dev *d)
    bbgpu_dev_unlock(d);
    return id;
 }
+
+uint32_t bbgpu_dev_flush(struct bbgpu_dev *d) { return dev_fence(d, true); }
+uint32_t bbgpu_dev_fence(struct bbgpu_dev *d) { return dev_fence(d, false); }
 
 static void heap_reclaim(struct bbgpu_dev *d)
 {

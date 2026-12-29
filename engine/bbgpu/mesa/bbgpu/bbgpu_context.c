@@ -650,7 +650,9 @@ static void clear(struct pipe_context *c, unsigned buffers, const struct pipe_sc
 static void flush(struct pipe_context *c, struct pipe_fence_handle **fence, unsigned flags)
 {
    struct bbgpu_context *ctx = bbgpu_context(c);
-   uint32_t id = bbgpu_dev_flush(ctx->dev);
+   /* the flush of a swap (drisw, see mesa/apply.sh) is followed by the present's, which kicks for both */
+   bool swap = (flags & PIPE_FLUSH_END_OF_FRAME) && !ctx->wrote_shared && ctx->bs->presenting;
+   uint32_t id = swap ? bbgpu_dev_fence(ctx->dev) : bbgpu_dev_flush(ctx->dev);
    /* apps hand a frame over at their swap; the Android compositor never swaps (it draws into the composer's
       buffer and flushes), so there every flush that wrote a shared buffer publishes it */
    if (ctx->wrote_shared && ((flags & PIPE_FLUSH_END_OF_FRAME) || ctx->bs->readback_shared)) {

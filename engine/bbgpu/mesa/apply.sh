@@ -22,8 +22,8 @@ done
 F="$M/src/gallium/auxiliary/target-helpers/sw_helper.h"
 grep -c "bbgpu" "$M/meson_options.txt" "$M/meson.build" "$M/src/gallium/meson.build" "$M/src/gallium/targets/dri/meson.build" "$F"
 # Software-winsys front end (drisw), when the driver is bbgpu:
-#  - a swap no longer waits until the GPU has finished the frame (the driver keeps one frame in flight itself:
-#    bbgpu_flush_frontbuffer waits for the previous present), so the app builds frame N+1 while N is drawn;
+#  - a swap no longer waits until the GPU has finished the frame (the driver bounds the frames in flight itself:
+#    bbgpu_flush_frontbuffer), so the app builds frame N+1 while N is drawn;
 #  - the drawable's size is asked from the X server every 100 ms, not at every frame (one round trip per frame).
 F="$M/src/gallium/frontends/dri/drisw.c"
 grep -q "bb_is_bbgpu" "$F" || python3 - "$F" <<'PY'
@@ -70,6 +70,8 @@ rep('''      screen->base.screen->fence_finish(screen->base.screen, ctx->st->pip
                                            fence, OS_TIMEOUT_INFINITE);
       screen->base.screen->fence_reference(screen->base.screen, &fence, NULL);
       drisw_copy_to_front(ctx->st->pipe, drawable, ptex);''')
+rep('st_context_flush(ctx->st, ST_FLUSH_FRONT, &fence, NULL, NULL);',
+    'st_context_flush(ctx->st, ST_FLUSH_FRONT | (bb_is_bbgpu(screen) ? ST_FLUSH_END_OF_FRAME : 0), &fence, NULL, NULL);')
 if '"util/os_time.h"' not in s:
     rep('#include "dri_query_renderer.h"', '#include "dri_query_renderer.h"\n#include <string.h>\n#include "util/os_time.h"')
 open(p, 'w').write(s)

@@ -8,6 +8,12 @@
 #include "util/hash_table.h"
 #include "bbgpu_dev.h"
 
+/* The host hands a frame to the page up to 120 times a second and is busy ~1.4 ms each time. With one frame
+ * in flight every one of those also stopped the guest. Up to this many small frames may be ahead of the host,
+ * but none older than BBGPU_AHEAD_NS, so heavy frames gain no latency. */
+#define BBGPU_FRAMES_AHEAD 16
+#define BBGPU_AHEAD_NS 4000000ull
+
 struct sw_winsys;
 struct sw_displaytarget;
 
@@ -17,7 +23,10 @@ struct bbgpu_screen {
    struct bbgpu_dev *dev;            /* one per process, shared by every screen (bbgpu_dev_get) */
    bool reported_error;
    bool presenting;                  /* the host viewer draws our windows (BBGPU_OP_PRESENT) */
-   uint32_t present_fence;           /* the previous frame's: one frame in flight */
+   struct { uint32_t fence; uint64_t ns; } inflight[BBGPU_FRAMES_AHEAD];  /* presents not known done, oldest first */
+   unsigned ninflight;
+   uint64_t viewer_ns;               /* when the viewer's register was last read (a device access) */
+   bool viewer;
    struct disk_cache *disk_cache;    /* Mesa's shader cache: GLSL is compiled on the emulated CPU only once */
    bool readback_shared;             /* this process's shared render targets are read by the CPU (the Android
                                         compositor's output goes to the VNC bridge): read them back per frame */

@@ -684,6 +684,14 @@ __thread struct bb_rpatch bb_rpatch[BB_RPATCH_MAX];
 __thread int bb_rpatch_n;
 __thread bool bb_rpatch_overflow;
 extern int wasm_region_k;
+/*
+ * fasthop (/bootbox-tune fasthop=0 turns it off): a jump between two TBs of a region enters its
+ * target behind the target's prologue (env, stack and do_init are already right) and a jump to a
+ * member further down is a plain branch to it instead of a trip through the region's br_table.
+ * Integer code gains (sysbench +10%), but regions made of float code lose (CPU-Z single-core -9%
+ * under WebKit), so bb_region_build does it only where fewer than half of the members use floats.
+ */
+int bb_fast_hop = 1;
 
 static struct bb_rpatch *bb_rpatch_new(int kind)
 {
@@ -2593,8 +2601,8 @@ static void tcg_wasm_out_chain(TCGContext *s)
  * Bootbox regions: the successor (TMP32_LOCAL_0, already stored to ctx.tb_ptr with do_init = 1) is
  * compared with the TB this jump was linked to when the region was assembled. On a match the next
  * TB is the region member `sel`: pick it (TMP32_LOCAL_ENV carries the selector to the region's
- * br_table), clear the block pointer and branch to the region loop. As emitted (constant 0, never
- * equal to a non-zero successor; br 0) it does nothing, which is what a TB compiled alone keeps.
+ * br_table), clear the block pointer and branch to the region loop. As emitted (constant 1, never
+ * equal to a successor, not even to the 0 of a failed lookup; br 0) it does nothing, which is what a TB compiled alone keeps.
  * The live jump slot is still what decides: an unlinked or re-linked jump no longer matches.
  */
 static void tcg_wasm_out_region_hook(TCGContext *s, int which)
@@ -2617,10 +2625,22 @@ static void tcg_wasm_out_region_hook(TCGContext *s, int which)
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
     tcg_wasm_out8(s, 0x41);                                    /* i32.const <target> */
     r->off = cur_sub_buf_off_rel();
-    tcg_wasm_out8(s, 0x80); tcg_wasm_out8(s, 0x80); tcg_wasm_out8(s, 0x80); tcg_wasm_out8(s, 0x80);
+    tcg_wasm_out8(s, 0x81); tcg_wasm_out8(s, 0x80); tcg_wasm_out8(s, 0x80); tcg_wasm_out8(s, 0x80);
     tcg_wasm_out8(s, 0x00);
     tcg_wasm_out_op_i32_eq(s);
     tcg_wasm_out_op_if_noret(s);
+    if (bb_fast_hop) {
+        /* the hook comes before goto_tb/goto_ptr store the successor. do_init: 0 (as it is) for a
+         * fast entry, 1 for a full one (filled in with the jump) */
+        tcg_wasm_out_op_local_get(s, CTX_IDX);
+        tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+        tcg_wasm_out_op_i32_store(s, 0, TB_PTR_OFF);
+        tcg_wasm_out_op_local_get(s, CTX_IDX);
+        tcg_wasm_out8(s, 0x41);                                /* i32.const <do_init> */
+        r->off4 = cur_sub_buf_off_rel();
+        tcg_wasm_out8(s, 0x00);
+        tcg_wasm_out_op_i32_store(s, 0, DO_INIT_OFF);
+    }
     tcg_wasm_out8(s, 0x41);                                    /* i32.const <sel> */
     r->off2 = cur_sub_buf_off_rel();
     tcg_wasm_out8(s, 0x80); tcg_wasm_out8(s, 0x00);
@@ -2636,6 +2656,12 @@ static void tcg_wasm_out_region_hook(TCGContext *s, int which)
 
 static void tcg_wasm_out_goto_ptr(TCGContext *s, TCGReg arg)
 {
+    if (bb_fast_hop && wasm_tail_chain) {
+        tcg_wasm_out_op_global_get_r(s, arg);
+        tcg_wasm_out_op_i32_wrap_i64(s);
+        tcg_wasm_out_op_local_set(s, TMP32_LOCAL_0_IDX);
+        tcg_wasm_out_region_hook(s, 2);
+    }
     tcg_wasm_out_op_global_get_r(s, arg);
     tcg_wasm_out_op_i32_wrap_i64(s);
     tcg_wasm_out_ctx_i32_load(s, TB_PTR_OFF);
@@ -2656,7 +2682,9 @@ static void tcg_wasm_out_goto_ptr(TCGContext *s, TCGReg arg)
         tcg_wasm_out_op_if_noret(s);
         /* Bootbox regions: the target this indirect jump had when the region was assembled is a
          * member too - the looked-up TB is compared with it exactly as a direct jump's slot is. */
-        tcg_wasm_out_region_hook(s, 2);
+        if (!bb_fast_hop) {
+            tcg_wasm_out_region_hook(s, 2);
+        }
         tcg_wasm_out_chain(s);
         tcg_wasm_out_op_end(s);
     }
@@ -2676,6 +2704,9 @@ static void tcg_wasm_out_goto_tb(TCGContext *s, int which)
     tcg_wasm_out_op_i32_ne(s);
     tcg_wasm_out_op_if_noret(s);
 
+    if (bb_fast_hop) {
+        tcg_wasm_out_region_hook(s, which);
+    }
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
     tcg_wasm_out_ctx_i32_load(s, TB_PTR_OFF);
     tcg_wasm_out_op_i32_eq(s);
@@ -2690,7 +2721,9 @@ static void tcg_wasm_out_goto_tb(TCGContext *s, int which)
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
     tcg_wasm_out_op_i32_store(s, 0, TB_PTR_OFF);
     tcg_wasm_out_ctx_i32_store_const(s, DO_INIT_OFF, 1);
-    tcg_wasm_out_region_hook(s, which);
+    if (!bb_fast_hop) {
+        tcg_wasm_out_region_hook(s, which);
+    }
     tcg_wasm_out_chain(s);
 
     tcg_wasm_out_op_i32_const(s, 0);

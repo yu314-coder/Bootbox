@@ -130,6 +130,14 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
+- **Shorter jumps between compiled blocks:** inside a group of blocks compiled together, a jump forward goes
+  straight to its target and skips the target's entry code. It is used in groups where fewer than half of the
+  blocks use float registers, because it slowed CPU-Z when used everywhere. sysbench about +11% on one thread
+  and +19% on four; Python and 7-Zip about the same, CPU-Z within its normal spread (Mac, side by side).
+- **GPU programs wait less** (Linux Desktop image v28): the driver lets several short frames run ahead of the
+  display, where it used to stop until the previous frame was on the page, and makes two device accesses per
+  frame, not four. glmark2 scenes at 320x240 ran 7-81% faster than with the old driver
+  (five scenes, two sessions, old and new side by side).
 - **Faster division:** 32- and 64-bit divides run inside the compiled block instead of calling a helper
   (64-bit 7.2 -> 4.0 ns, 32-bit 8.1 -> 5.1 ns). sysbench, which mostly divides, about +35% on one thread and
   +20% on four (measured on a busy Mac). CPU-Z does not change.

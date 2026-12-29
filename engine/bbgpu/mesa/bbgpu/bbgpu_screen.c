@@ -11,6 +11,7 @@
 #include "util/u_screen.h"
 #include "util/disk_cache.h"
 #include "util/mesa-sha1.h"
+#include "util/os_time.h"
 #include "util/hex.h"
 #include "util/format/u_format.h"
 #include "frontend/sw_winsys.h"
@@ -400,17 +401,32 @@ static void bbgpu_flush_frontbuffer(struct pipe_screen *screen, struct pipe_cont
       return;
    unsigned w = pres->width0, h = pres->height0, y0 = 0, rows = h;
    /* direct present: the viewer draws the window from the GPU; no read-back, no X image, no VNC encode */
-   bool host = bs->dev->regs[BBGPU_REG_PRESENT / 4] == 1 && level == 0;
+   uint64_t now = os_time_get_nano();
+   if (!bs->viewer || now - bs->viewer_ns > 20000000ull) {   /* 50 times a second, not once per frame */
+      bs->viewer = bs->dev->regs[BBGPU_REG_PRESENT / 4] == 1;
+      bs->viewer_ns = now;
+   }
+   bool host = bs->viewer && level == 0;
    uint32_t win; int x, y;
    if (host && bbgpu_present_where(context_private, w, h, &win, &x, &y)) {
       bs->presenting = true;
-      if (bs->present_fence) {
-         bbgpu_wait_reason = 5;
-         bbgpu_fence_wait(bs->dev, bs->present_fence);
-         bbgpu_wait_reason = 0;
+      unsigned done = 0;
+      while (done < bs->ninflight) {
+         if (!bbgpu_fence_done(bs->dev, bs->inflight[done].fence)) {
+            if (bs->ninflight - done < BBGPU_FRAMES_AHEAD && now - bs->inflight[done].ns < BBGPU_AHEAD_NS)
+               break;
+            bbgpu_wait_reason = 5;
+            bbgpu_fence_wait(bs->dev, bs->inflight[done].fence);
+            bbgpu_wait_reason = 0;
+            now = os_time_get_nano();
+         }
+         done++;
       }
+      bs->ninflight -= done;
+      memmove(bs->inflight, bs->inflight + done, bs->ninflight * sizeof bs->inflight[0]);
       BBGPU_CMD(bs->dev, BBGPU_OP_PRESENT, win, r->id, 0, 0, w, h, (uint32_t)x, (uint32_t)y);
-      bs->present_fence = bbgpu_dev_flush(bs->dev);
+      bs->inflight[bs->ninflight].fence = bbgpu_dev_flush(bs->dev);
+      bs->inflight[bs->ninflight++].ns = now;
       return;
    }
    if (bs->presenting && !host) {          /* the viewer went away: draw through X again */

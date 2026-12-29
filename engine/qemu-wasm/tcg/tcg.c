@@ -6233,6 +6233,7 @@ static const uint8_t mod_header_d_loc_b[] = {
     0x04, 0x40,              // if
 };
 #undef RL
+#define MOD_HEADER_D_LOOP_LEN 7    /* loop; local.get; i64.eqz; if at the end of mod_header_d_loc_b */
 
 /* code-section header + function prologue for the current mode; returns its length */
 static size_t wasm_header_d_size(void)
@@ -6364,6 +6365,7 @@ static __thread struct {
     int n;
     bool fp;
     bool xc;
+    int nfp;                     /* members with float/SIMD locals */
     struct bb_region_member m[BB_REGION_MAX];
     uint8_t *arena;
     uint32_t arena_len;
@@ -6392,6 +6394,7 @@ bool bb_region_begin(void)
     }
     bbr.n = 0;
     bbr.fp = bbr.xc = false;
+    bbr.nfp = 0;
     bbr.arena_len = bbr.types_len = bbr.nhelpers = bbr.npatch = 0;
     return true;
 }
@@ -6463,6 +6466,7 @@ bool bb_region_capture(uint32_t tb, uint32_t t0, uint32_t t1)
     memcpy(bbr.patch + bbr.npatch, bb_rpatch, bb_rpatch_n * sizeof(struct bb_rpatch));
     bbr.npatch += bb_rpatch_n;
     bbr.fp |= wasm_fp_locals;
+    bbr.nfp += wasm_fp_locals != 0;
     bbr.xc |= wasm_xc_locals;
     bbr.n++;
     return true;
@@ -6543,6 +6547,7 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
     if (k < 1 || bbr.nhelpers >= 16384) {
         return NULL;
     }
+    bool fast = bb_fast_hop && k > 1 && (bb_fast_hop > 1 || 2 * bbr.nfp < k);
     /* the places that depend on the region */
     for (int i = 0; i < k; i++) {
         struct bb_region_member *m = &bbr.m[i];
@@ -6563,12 +6568,25 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
                         j = x;
                     }
                 }
-                if (j < 0 || j == i) {
+                if (j < 0 || (j == i && !fast)) {
                     continue;       /* stays inert */
                 }
                 uint32_t depth = 4 + (k - 1 - i);
+                uint32_t sel = j;
+                if (bb_fast_hop) {
+                    b[r->off4] = !fast;
+                }
+                if (bb_fast_hop && !fast) {
+                    depth -= r->which == 2;
+                } else if (fast) {
+                    /* in member i's scope: its own loop, then two blocks per later member (its
+                     * full entry, then its fast one), then the region loop */
+                    depth = (r->which == 2 ? 3 : 4) +
+                            (j == i ? -1 : j > i ? 2 * (j - i) - 1 : 2 * (k - 1 - i));
+                    sel = k + j;
+                }
                 bb_out_sleb5(b + r->off, (int32_t)t);
-                b[r->off2] = 0x80 | j;
+                b[r->off2] = 0x80 | sel;
                 b[r->off2 + 1] = 0;
                 b[r->off3] = 0x80 | (depth & 0x7f);
                 b[r->off3 + 1] = depth >> 7;
@@ -6667,19 +6685,40 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
         }
     }
     *p++ = 0x03; *p++ = 0x40;                       /* loop $R */
-    for (int i = 0; i < k; i++) {
+    for (int i = 0; i < (fast ? 2 * k : k); i++) {
         *p++ = 0x02; *p++ = 0x40;                   /* block */
     }
     *p++ = 0x20; *p++ = TMP32_LOCAL_ENV_IDX;        /* local.get sel */
-    *p++ = 0x0e; *p++ = k;                          /* br_table 0 .. k-1, default 0 */
-    for (int i = 0; i < k; i++) {
-        *p++ = i;
+    if (fast) {                                     /* 0..k-1: full entries, k..2k-1: fast ones */
+        *p++ = 0x0e; *p++ = 2 * k;
+        for (int i = 0; i < k; i++) {
+            *p++ = 2 * i;
+        }
+        for (int i = 0; i < k; i++) {
+            *p++ = 2 * i + 1;
+        }
+    } else {
+        *p++ = 0x0e; *p++ = k;                      /* br_table 0 .. k-1, default 0 */
+        for (int i = 0; i < k; i++) {
+            *p++ = i;
+        }
     }
     *p++ = 0;
     for (int i = 0; i < k; i++) {
         *p++ = 0x0b;                                /* end of block i: member i starts here */
-        memcpy(p, bbr.arena + bbr.m[i].code_off, bbr.m[i].code_len);
-        p += bbr.m[i].code_len;
+        const uint8_t *c = bbr.arena + bbr.m[i].code_off;
+        uint32_t cl = bbr.m[i].code_len;
+        if (fast) {
+            /* the prologue up to its `loop`, then the end of the fast-entry block */
+            uint32_t pl = bbr.m[i].body_off - bbr.m[i].code_off - MOD_HEADER_D_LOOP_LEN;
+            memcpy(p, c, pl);
+            p += pl;
+            *p++ = 0x0b;
+            c += pl;
+            cl -= pl;
+        }
+        memcpy(p, c, cl);
+        p += cl;
     }
     *p++ = 0x0b;                                    /* end loop */
     *p++ = 0x00;                                    /* unreachable */

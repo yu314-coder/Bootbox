@@ -101,7 +101,7 @@ final class LocalServer {
         // Until a pack is expanded, the .gz mappings below keep the old whole-file path working.
         let expandedPacks: [String: String] = [
             "vendor/qemu-aload/qemu-system-x86_64.data": "qemu64-v5-rootfs-945742898.data",
-            "vendor/qemu-desktop/qemu-system-x86_64.data": "qemu-desktop27-rootfs-1232902080.data",
+            "vendor/qemu-desktop/qemu-system-x86_64.data": "qemu-desktop28-rootfs-1249075136.data",
             "vendor/qemu-android/qemu-system-x86_64.data": "qemu-android64-arm16-1957645161.data",
             "vendor/qemu-aarch64/qemu-system-aarch64.data": "qemu-aarch64-rootfs-265519785.data",
         ]
@@ -131,7 +131,7 @@ final class LocalServer {
         // Desktop guest (x86_64): rootfs download-on-demand; engine wasm shared from
         // qemu-aload (the page requests ../qemu-aload/...wasm, which normalizes to the bundled one).
         if rel == "vendor/qemu-desktop/qemu-system-x86_64.data.gz" {
-            let cached = VMStorage.importsDir().appendingPathComponent("qemu-desktop27-rootfs-1232902080.data.gz")
+            let cached = VMStorage.importsDir().appendingPathComponent("qemu-desktop28-rootfs-1249075136.data.gz")
             return FileManager.default.fileExists(atPath: cached.path) ? cached : nil
         }
         // Full Android 12 AOSP guest - ARM64 since v10 (engine: the bundled vendor/qemu-aarch64). This

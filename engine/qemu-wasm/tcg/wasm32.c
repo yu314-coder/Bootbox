@@ -2824,6 +2824,9 @@ void bootbox_tune_init(void)
                 bb_share_all = v != 0;
             } else if (!strcmp(key, "shareearly") && v >= 0) {
                 bb_share_early = v;
+            } else if (!strcmp(key, "fasthop")) {
+                extern int bb_fast_hop;   /* tcg-target.c.inc */
+                bb_fast_hop = v;          /* 2 = float regions too */
             } else if (!strcmp(key, "divinl")) {
                 bb_div_inline = v != 0;
             } else if (!strcmp(key, "hammock")) {

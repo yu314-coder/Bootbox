@@ -52,6 +52,9 @@ void bbgpu_dev_put(struct bbgpu_dev *d);
 void bbgpu_cmd(struct bbgpu_dev *d, uint32_t op, const uint32_t *payload, uint32_t n);
 /* emit a fence and kick; returns the fence id */
 uint32_t bbgpu_dev_flush(struct bbgpu_dev *d);
+/* the same without the kick, for a caller about to flush again (a kick is a device access: it leaves the
+   compiled code). Waiting for the fence kicks if nobody did. */
+uint32_t bbgpu_dev_fence(struct bbgpu_dev *d);
 extern __thread int bbgpu_wait_reason;
 bool bbgpu_fence_done(struct bbgpu_dev *d, uint32_t fence);
 void bbgpu_fence_wait(struct bbgpu_dev *d, uint32_t fence);
