@@ -433,6 +433,9 @@
       if (t.gflush !== undefined) tune += "gflush=" + (t.gflush | 0) + "\n";
       if (t.tlbmin) tune += "tlbmin=" + (t.tlbmin | 0) + "\n";
       if (t.deoptfast) tune += "deoptfast=1\n";
+      // tlbgrow=N (1.3 (17) engine): a full lookup table doubles while the program runs, up to 2^N entries;
+      // before, its size changed only at a switch between programs.
+      if (t.tlbgrow) tune += "tlbgrow=" + (t.tlbgrow | 0) + "\n";
       // xmmcache (1.3 (16) engine, x86): scalar SSE registers stay in wasm locals inside a block instead of
       // going through memory at every operation; 31 = all parts, only in blocks with 2+ float operations.
       if (t.xmmcache) tune += "xmmcache=" + (t.xmmcache | 0) + "\n";

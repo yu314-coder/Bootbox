@@ -104,6 +104,7 @@ static void tlb_window_reset(CPUTLBDesc *desc, int64_t ns,
 {
     desc->window_begin_ns = ns;
     desc->window_max_entries = max_entries;
+    desc->n_conflicts = 0;
 }
 
 static void tb_jmp_cache_clear_page(CPUState *cpu, vaddr page_addr)
@@ -430,6 +431,7 @@ static void bb_glist_add(CPUState *cpu, int mmu_idx, vaddr page)
     if (bb_glist[c]->n < BB_GLIST_MAX) bb_glist[c]->r[bb_glist[c]->n++] = (BBGRec){ mmu_idx, page };
 }
 static void tlb_add_large_page(CPUState *cpu, int mmu_idx, vaddr addr, uint64_t size);
+static inline bool tlb_entry_is_empty(const CPUTLBEntry *te);
 void tlb_flush_keep_global(CPUState *cpu, uint16_t keep_idxmap);
 void tlb_flush_keep_global(CPUState *cpu, uint16_t keep_idxmap)
 {
@@ -483,7 +485,7 @@ void tlb_flush_keep_global(CPUState *cpu, uint16_t keep_idxmap)
  * a switch had added ~80.) The jump cache works the same way: a block whose code page is global keeps its
  * entry, the slots of all others are listed.
  */
-#define BB_NG_MAX 4096
+#define BB_NG_MAX 16384
 typedef struct { uint8_t idx; uint32_t slot; } BBNRec;
 static struct { uint32_t n, jn; BBNRec r[BB_NG_MAX]; uint16_t j[BB_NG_MAX]; } *bb_ng[BB_GLIST_CPUS];
 QEMU_BUILD_BUG_ON(TB_JMP_CACHE_SIZE > 65536);
@@ -627,6 +629,67 @@ void tlb_flush_nonglobal(CPUState *cpu, uint16_t keep_idxmap)
     }
     qatomic_set(&bb_cnt_kept, bb_cnt_kept + kept);
     qatomic_set(&bb_cnt_drop, bb_cnt_drop + drop);
+}
+
+/*
+ * Bootbox tlbgrow=N: QEMU sizes a table only when it is flushed. A program that runs alone (no address
+ * space switch for seconds) keeps the table it started with, however often its pages push each other out.
+ * Here the table doubles, up to 2^N entries, once as many entries were pushed out as it has slots; every
+ * entry moves to its new slot (the old one, or the old one + the old size), so nothing has to be refilled.
+ * Called on the vCPU itself, lock held, from tlb_set_page_full: its callers look entries up again anyway.
+ */
+int bb_tlb_grow_bits;
+uint32_t bb_cnt_grow;
+static void tlb_mmu_grow_locked(CPUState *cpu, int mmu_idx)
+{
+    CPUTLBDesc *desc = &cpu->neg.tlb.d[mmu_idx];
+    CPUTLBDescFast *fast = &cpu->neg.tlb.f[mmu_idx];
+    size_t n = tlb_n_entries(fast);
+    int c = cpu->cpu_index;
+    CPUTLBEntry *t;
+    CPUTLBEntryFull *f;
+
+    desc->n_conflicts = 0;
+    t = g_try_new(CPUTLBEntry, n * 2);
+    f = g_try_new(CPUTLBEntryFull, n * 2);
+    if (!t || !f) {
+        g_free(t);
+        g_free(f);
+        return;
+    }
+    memset(t, -1, n * 2 * sizeof(*t));
+    for (size_t i = 0; i < n; i++) {
+        CPUTLBEntry *e = &fast->table[i];
+        uint64_t a = e->addr_read != -1 ? e->addr_read : e->addr_write != -1 ? e->addr_write : e->addr_code;
+        if (tlb_entry_is_empty(e)) {
+            continue;
+        }
+        size_t k = (a >> TARGET_PAGE_BITS) & (n * 2 - 1);
+        t[k] = *e;
+        f[k] = desc->fulltlb[i];
+    }
+    if (bb_gflush == 4 && c >= 0 && c < BB_GLIST_CPUS && bb_ng[c]) {
+        for (uint32_t i = 0; i < bb_ng[c]->n; i++) {
+            BBNRec *r = &bb_ng[c]->r[i];
+            if (r->idx == mmu_idx && r->slot < n && tlb_entry_is_empty(&t[r->slot])) {
+                r->slot += n;
+            }
+        }
+    }
+    g_free(fast->table);
+    g_free(desc->fulltlb);
+    fast->table = t;
+    desc->fulltlb = f;
+    fast->mask = (n * 2 - 1) << CPU_TLB_ENTRY_BITS;
+    /* an entry coming back from here could land in a slot that is not on the gflush=4 list */
+    desc->vindex = 0;
+    memset(desc->vtable, -1, sizeof(desc->vtable));
+#ifdef __EMSCRIPTEN__
+    if (bb_tlbstats) {
+        emscripten_log(EM_LOG_CONSOLE, "[bbtlb] cpu %d mmu %d grew to %d", c, mmu_idx, (int)(n * 2));
+    }
+#endif
+    qatomic_set(&bb_cnt_grow, bb_cnt_grow + 1);
 }
 
 void tlb_flush_by_mmuidx_all_cpus(CPUState *src_cpu, uint16_t idxmap)
@@ -1462,9 +1525,6 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
     wp_flags = cpu_watchpoint_address_matches(cpu, addr_page,
                                               TARGET_PAGE_SIZE);
 
-    index = tlb_index(cpu, mmu_idx, addr_page);
-    te = tlb_entry(cpu, mmu_idx, addr_page);
-
     /*
      * Hold the TLB lock for the rest of the function. We could acquire/release
      * the lock several times in the function, but it is faster to amortize the
@@ -1473,6 +1533,13 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
      * is unlikely to be contended.
      */
     qemu_spin_lock(&tlb->c.lock);
+
+    if (unlikely(desc->n_conflicts >= tlb_n_entries(&tlb->f[mmu_idx])) &&
+        tlb_n_entries(&tlb->f[mmu_idx]) < (size_t)1 << bb_tlb_grow_bits) {
+        tlb_mmu_grow_locked(cpu, mmu_idx);
+    }
+    index = tlb_index(cpu, mmu_idx, addr_page);
+    te = tlb_entry(cpu, mmu_idx, addr_page);
 
     /* Note that the tlb is no longer clean.  */
     tlb->c.dirty |= 1 << mmu_idx;
@@ -1492,6 +1559,7 @@ void tlb_set_page_full(CPUState *cpu, int mmu_idx,
         copy_tlb_helper_locked(tv, te);
         desc->vfulltlb[vidx] = desc->fulltlb[index];
         tlb_n_used_entries_dec(cpu, mmu_idx);
+        desc->n_conflicts++;
     }
 
     /* refill the tlb */
@@ -1653,6 +1721,7 @@ static bool victim_tlb_hit(CPUState *cpu, size_t mmu_idx, size_t index,
             CPUTLBEntryFull *f2 = &cpu->neg.tlb.d[mmu_idx].vfulltlb[vidx];
             CPUTLBEntryFull tmpf;
             tmpf = *f1; *f1 = *f2; *f2 = tmpf;
+            cpu->neg.tlb.d[mmu_idx].n_conflicts++;
             return true;
         }
     }

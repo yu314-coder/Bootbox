@@ -283,6 +283,8 @@ typedef struct CPUTLBDesc {
     /* maximum number of entries observed in the window */
     size_t window_max_entries;
     size_t n_used_entries;
+    /* Bootbox tlbgrow: entries pushed out by another page, or found in the victim table, since the last resize */
+    size_t n_conflicts;
     /* The next index to use in the tlb victim table.  */
     size_t vindex;
     /* The tlb victim table, in two parts.  */

@@ -130,6 +130,13 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
+- **Faster division:** 32- and 64-bit divides run inside the compiled block instead of calling a helper
+  (64-bit 7.2 -> 4.0 ns, 32-bit 8.1 -> 5.1 ns). sysbench, which mostly divides, about +35% on one thread and
+  +20% on four (measured on a busy Mac). CPU-Z does not change.
+- **Programs that use much memory run faster:** the address lookup table grows while a program runs, up to 8192
+  entries, not only at a switch between programs. 7-Zip on one thread +12%.
+- **Fixed:** dividing the lowest negative number by -1 stopped an emulated core and hung the system. The
+  program now gets the divide error a real PC gives.
 - **Faster single-core math in Linux and on your own images:** inside a compiled block the scalar SSE
   registers stay in WebAssembly locals instead of going through memory at every operation, in blocks with at
   least two float operations. CPU-Z single-core +22% on the Mac against the same engine without it (four

@@ -2586,6 +2586,7 @@ static void *tci_hot_keep[] __attribute__((used)) = { (void *)tci_hot_loop };   
 
 int wasm_fast_tci;   /* /bootbox-tune fasttci=1 */
 extern int bb_lazy_wasm;  /* /bootbox-tune lazywasm=1 (tcg.c) */
+extern int bb_tlb_grow_bits;          /* /bootbox-tune tlbgrow=N (accel/tcg/cputlb.c) */
 extern int bb_tlb_min_bits;           /* /bootbox-tune tlbmin=N (accel/tcg/cputlb.c) */
 extern int bb_gflush, bb_tlbstats;   /* /bootbox-tune gflush, tlbstats (accel/tcg/cputlb.c) */
 extern int bb_split_enabled;  /* /bootbox-tune split=0 (translate-all.c) */
@@ -2748,6 +2749,7 @@ static inline uintptr_t tci_exec(CPUArchState *env)
     }
 }
 
+int bb_div_inline = 1;   /* /bootbox-tune divinl=0: div/idiv always through the helper (target/i386/tcg/translate.c) */
 int bb_hammock;   /* /bootbox-tune hammock=1: short forward jcc kept inside the TB (target/i386/tcg/translate.c) */
 int bb_hm_max = 16, bb_hm_mod = 1, bb_hm_sel = 0, bb_hm_cpl = 0;   /* hmmax, hmmod/hmsel (pc filter), hmcpl (3 = user only) */
 int bb_sse_atom16 = 1;   /* /bootbox-tune sseatom=0: AVX guests' 16-byte SSE accesses as two 8-byte halves (target/i386/tcg/translate.c) */
@@ -2822,6 +2824,8 @@ void bootbox_tune_init(void)
                 bb_share_all = v != 0;
             } else if (!strcmp(key, "shareearly") && v >= 0) {
                 bb_share_early = v;
+            } else if (!strcmp(key, "divinl")) {
+                bb_div_inline = v != 0;
             } else if (!strcmp(key, "hammock")) {
                 bb_hammock = v != 0;
             } else if (!strcmp(key, "hmmax") && v >= 1 && v <= 127) {
@@ -2858,6 +2862,8 @@ void bootbox_tune_init(void)
                 bb_ld_deopt = v != 0;
             } else if (!strcmp(key, "deoptfast")) {
                 bb_deopt_fast = v != 0;
+            } else if (!strcmp(key, "tlbgrow") && v >= 0 && v <= 16) {
+                bb_tlb_grow_bits = v;
             } else if (!strcmp(key, "tlbmin") && v >= 6 && v <= 12) {
                 bb_tlb_min_bits = v;
             } else if (!strcmp(key, "tcifuse")) {

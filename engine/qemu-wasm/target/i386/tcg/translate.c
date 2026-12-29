@@ -2602,6 +2602,97 @@ static void gen_jcc(DisasContext *s, int b, int diff)
     gen_jmp_rel(s, s->dflag, diff, 0);
 }
 
+/*
+ * Bootbox: div/idiv without the helper call in the common case. Compilers clear or sign-extend the
+ * high half first, so the quotient nearly always fits: then one 64-bit host division gives the result.
+ * Everything else (divisor 0, a quotient that may overflow, 128-bit dividends) still calls the helper,
+ * which raises #DE exactly as before. T0 = divisor. /bootbox-tune divinl=0 turns it off.
+ */
+#if defined(TARGET_X86_64)
+#ifdef __EMSCRIPTEN__
+extern int bb_div_inline;           /* tcg/wasm32.c */
+void bootbox_tune_init(void);
+static bool div_inline_on(void) { bootbox_tune_init(); return bb_div_inline > 0; }
+#else
+static bool div_inline_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BB_DIVINL"); on = !e || atoi(e) > 0; }
+    return on;
+}
+#endif
+
+static void gen_div_fast(DisasContext *s, MemOp ot, bool sgn,
+                         void (*slow)(TCGv_env, TCGv))
+{
+    TCGLabel *l_slow, *l_done;
+    TCGv num, den, hi, q;
+
+    if (!div_inline_on()) {
+        slow(tcg_env, s->T0);
+        return;
+    }
+    l_slow = gen_new_label();
+    l_done = gen_new_label();
+    num = tcg_temp_new();
+    den = tcg_temp_new();
+    hi = tcg_temp_new();
+    q = tcg_temp_new();
+
+    if (ot == MO_64) {
+        tcg_gen_mov_tl(num, cpu_regs[R_EAX]);
+        tcg_gen_mov_tl(den, s->T0);
+        if (sgn) {
+            tcg_gen_sari_tl(hi, num, 63);
+            tcg_gen_brcond_tl(TCG_COND_NE, cpu_regs[R_EDX], hi, l_slow);
+        } else {
+            tcg_gen_brcondi_tl(TCG_COND_NE, cpu_regs[R_EDX], 0, l_slow);
+            tcg_gen_brcondi_tl(TCG_COND_EQ, den, 0, l_slow);
+        }
+    } else {
+        /* EDX:EAX */
+        tcg_gen_deposit_tl(num, cpu_regs[R_EAX], cpu_regs[R_EDX], 32, 32);
+        if (sgn) {
+            tcg_gen_ext32s_tl(den, s->T0);
+            tcg_gen_ext32s_tl(hi, num);
+            tcg_gen_brcond_tl(TCG_COND_NE, hi, num, l_slow);
+        } else {
+            /* EDX < divisor: not 0 and the quotient fits */
+            tcg_gen_ext32u_tl(den, s->T0);
+            tcg_gen_ext32u_tl(hi, cpu_regs[R_EDX]);
+            tcg_gen_brcond_tl(TCG_COND_GEU, hi, den, l_slow);
+        }
+    }
+    if (sgn) {
+        /* neither 0 nor -1 (the only divisor that can overflow) */
+        tcg_gen_addi_tl(hi, den, 1);
+        tcg_gen_brcondi_tl(TCG_COND_LEU, hi, 1, l_slow);
+        tcg_gen_div_i64(q, num, den);
+    } else {
+        tcg_gen_divu_i64(q, num, den);
+    }
+    tcg_gen_mul_tl(hi, q, den);
+    tcg_gen_sub_tl(hi, num, hi);
+    if (ot == MO_64) {
+        tcg_gen_mov_tl(cpu_regs[R_EAX], q);
+        tcg_gen_mov_tl(cpu_regs[R_EDX], hi);
+    } else {
+        tcg_gen_ext32u_tl(cpu_regs[R_EAX], q);
+        tcg_gen_ext32u_tl(cpu_regs[R_EDX], hi);
+    }
+    tcg_gen_br(l_done);
+    gen_set_label(l_slow);
+    slow(tcg_env, s->T0);
+    gen_set_label(l_done);
+}
+#else
+static void gen_div_fast(DisasContext *s, MemOp ot, bool sgn,
+                         void (*slow)(TCGv_env, TCGv))
+{
+    slow(tcg_env, s->T0);
+}
+#endif
+
 static void gen_cmovcc1(CPUX86State *env, DisasContext *s, MemOp ot, int b,
                         int modrm, int reg)
 {
@@ -3608,11 +3699,11 @@ static __attribute__((noinline)) bool disas_insn_part1(DisasContext *s, CPUState
                 break;
             default:
             case MO_32:
-                gen_helper_divl_EAX(tcg_env, s->T0);
+                gen_div_fast(s, MO_32, false, gen_helper_divl_EAX);
                 break;
 #ifdef TARGET_X86_64
             case MO_64:
-                gen_helper_divq_EAX(tcg_env, s->T0);
+                gen_div_fast(s, MO_64, false, gen_helper_divq_EAX);
                 break;
 #endif
             }
@@ -3627,11 +3718,11 @@ static __attribute__((noinline)) bool disas_insn_part1(DisasContext *s, CPUState
                 break;
             default:
             case MO_32:
-                gen_helper_idivl_EAX(tcg_env, s->T0);
+                gen_div_fast(s, MO_32, true, gen_helper_idivl_EAX);
                 break;
 #ifdef TARGET_X86_64
             case MO_64:
-                gen_helper_idivq_EAX(tcg_env, s->T0);
+                gen_div_fast(s, MO_64, true, gen_helper_idivq_EAX);
                 break;
 #endif
             }
