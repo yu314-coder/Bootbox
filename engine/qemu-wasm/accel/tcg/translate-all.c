@@ -337,6 +337,7 @@ static __thread uint8_t *bb_regen_scratch;
 /* Outcomes, readable from the page (magic first): [4] ok [5] not re-translatable [6] CPU state
  * mismatch [7] code page probe [8] translation error [9] code mismatch; at the last attempt:
  * [10] code-buffer flushes so far, [11] KB of the code buffer in use. */
+extern __thread int bb_regen_max;       /* tcg-target.c.inc: can_do_io in regions */
 uint32_t bb_regen_stats[12] __attribute__((used)) = { 0x42424242, 0x5a59414c, 0x44332211, 0x88776655 };
 
 /* One re-translation of tb into buf (see bb_tb_regen_wasm); true if its interpreter code
@@ -364,6 +365,7 @@ static bool bb_regen_once(CPUArchState *env, TranslationBlock *tb, const void *t
 #endif
     s->code_gen_highwater = bb_regen_scratch + BB_REGEN_SCRATCH - 4096;
     bb_regen_buf = buf;
+    bb_regen_max = max_insns;
     bb_code_bias = (intptr_t)tc_ptr - (intptr_t)buf;
     int r = setjmp_gen_code(env, tb, pc, host_pc, &max_insns, &ti);
     bb_regen_buf = NULL;
@@ -537,7 +539,7 @@ static uint32_t bb_region_ind_other(int i, int n, int m)
     if (!site) {
         return 0;
     }
-    struct bb_ind_site e = bb_ind_tab[(site >> 2) & (BB_IND_TAB - 1)];
+    struct bb_ind_site e = bb_ind_tab[BB_IND_SLOT(site)];
     uint32_t t = e.site == site ? e.more[m] : 0;
     const TranslationBlock *tb = t ? tcg_tb_lookup(t) : NULL;
     return tb && (uint32_t)(uintptr_t)tb->tc.ptr == t && !(tb->cflags & CF_INVALID) ? t : 0;
@@ -549,7 +551,7 @@ static uint32_t bb_region_ind_target(CPUState *cpu, int i, int n)
     if (!site) {
         return 0;
     }
-    struct bb_ind_site e = bb_ind_tab[(site >> 2) & (BB_IND_TAB - 1)];
+    struct bb_ind_site e = bb_ind_tab[BB_IND_SLOT(site)];
     if (e.site != site || !e.target) {
         return 0;
     }

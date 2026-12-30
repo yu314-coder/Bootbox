@@ -729,27 +729,12 @@ struct bb_gcent {
     uint32_t off;
     uint8_t idx, kind, len, reg;     /* kind 0: load (len bytes at off), 1: 64-bit store gap, 2: 32-bit,
                                       * 3: gap where the pass turns dirty, 4: the TB's can_do_io store
-                                      * (idx 1: not a plain clear), 5..7: a load's page test (idx = size
-                                      * in bits), its hit, its update after a full lookup (ldpage) */
+                                      * (idx 1: not a plain clear) */
 };
-/*
- * ldpage (/bootbox-tune ldpage=0 turns it off): in a region that loops, every guest load keeps the page
- * it last read and that page's host address in wasm locals. The next load from the page is a compare and
- * an add; the full lookup is a chain of dependent loads the CPU has to wait for. The locals start empty at
- * every entry from outside and after a helper with side effects, the only places where this vCPU's lookup
- * table can change. Loads only: a store must see the not-dirty mark another vCPU may set at any time. A
- * site that changes pages BB_LDPAGE_MAX times during one stay keeps its last page: always the full lookup
- * then, on a branch that predicts well.
- */
-#define BB_LDPAGE_MAX 512
-#define BB_LDPAGE_SITES 24           /* per region */
-#define BB_LDPAGE_LA 10              /* bytes left for the three parts */
-#define BB_LDPAGE_LB 8
-#define BB_LDPAGE_LC 36
-int bb_ld_page = 1;
 int bb_gcache = 1;                   /* 2: only the lookup table, not the registers */
 extern int bb_ld_deopt;              /* tcg/wasm32.c: /bootbox-tune lddeopt=1 */
 __thread bool bb_gc_region;          /* the TB being generated is for a region */
+__thread int bb_regen_max;           /* its instruction limit (translate-all.c) */
 __thread struct bb_gcent bb_gcent[GC_PATCH_MAX];
 __thread int bb_gcent_n;             /* > GC_PATCH_MAX: too many, no cache in this region */
 __thread uint32_t bb_gc_off[GC_MAX]; /* env offset of slot i, + GC_BIAS, bit 31 = 32 bits */
@@ -4761,27 +4746,6 @@ static uint8_t tcg_wasm_out_tlb_load(TCGContext *s, TCGReg addr, MemOpIdx oi, bo
     int mask_ofs = fast_ofs + offsetof(CPUTLBDescFast, mask);
     int table_ofs = fast_ofs + offsetof(CPUTLBDescFast, table);
     int add_off = offsetof(CPUTLBEntry, addend);
-    bool page = is_ld && bb_ld_page && gc_on && !gc_tstale && bb_ld_deopt && wasm_reg_locals && !a_mask &&
-                s->page_bits == 12;
-
-    if (page) {
-        /* i32.const 0; if else <the full lookup> end - bb_region_build turns it on */
-        struct bb_gcent *e = gc_new(s_bits, 5);
-        e->len = BB_LDPAGE_LA;
-        e->reg = REG_LOCAL_BASE + tcg_target_reg_index[addr];
-        tcg_wasm_out8(s, 0x41);
-        tcg_wasm_out8(s, 0x00);
-        for (int i = 2; i < BB_LDPAGE_LA; i++) {
-            tcg_wasm_out8(s, 0x01);
-        }
-        tcg_wasm_out_op_if_noret(s);
-        gc_new(0, 6)->len = BB_LDPAGE_LB;
-        for (int i = 0; i < BB_LDPAGE_LB; i++) {
-            tcg_wasm_out8(s, 0x01);
-        }
-        tcg_wasm_out_op_else(s);
-        env_cached = false;
-    }
 
     tcg_wasm_out_op_global_get_r(s, addr);
     tcg_wasm_out_op_i64_const(s, s->page_bits - CPU_TLB_ENTRY_BITS);
@@ -4858,14 +4822,6 @@ static uint8_t tcg_wasm_out_tlb_load(TCGContext *s, TCGReg addr, MemOpIdx oi, bo
         tcg_wasm_out_op_if_noret(s);
         tcg_wasm_out_ld_deopt(s);
         tcg_wasm_out_op_end(s);
-        if (page) {
-            gc_new(0, 7)->len = BB_LDPAGE_LC;
-            for (int i = 0; i < BB_LDPAGE_LC; i++) {
-                tcg_wasm_out8(s, 0x01);
-            }
-            tcg_wasm_out_op_end(s);
-            env_cached = false;
-        }
         return TMP64_0_IDX;
     }
 
@@ -5823,8 +5779,9 @@ static void tcg_out_st8(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val, 
     tcg_tci_out_ldst(s, opc, val, base, offset);
     if (base == TCG_AREG0 && bb_gc_region && gc_on &&
         offset == (intptr_t)offsetof(CPUNegativeOffsetState, can_do_io) - (intptr_t)sizeof(CPUNegativeOffsetState)) {
-        /* every TB clears it at its start (true only from the last instruction a TB may have) */
-        struct bb_gcent *e = gc_new(s->gen_tb->icount == 1, 4);
+        /* every TB clears it at its start (true only from the last instruction a TB may have: the
+         * second store of a longer TB, the only one of a TB limited to one instruction) */
+        struct bb_gcent *e = gc_new(bb_regen_max == 1, 4);
         env_cached = false;
         tcg_wasm_out_st8(s, type, val, base, offset);
         env_cached = false;

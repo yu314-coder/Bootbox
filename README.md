@@ -130,8 +130,13 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
-- **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers and the last
-  page it read stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
+- **Function calls keep their speed in Linux and on your own images:** the list of targets an indirect jump
+  remembers can no longer be wiped by a jump that runs once, so a busy function and its callers are compiled
+  together every time. A small call test takes about 20% less time than in build 19 (Mac) and no longer varies
+  from run to run as much. The shortcut for the last page read, added in build 19, is gone again: programs that
+  read from changing places, such as a sort, are a little faster without it. CPU-Z does not change.
+- **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
+  stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time
   are compiled again in groups of up to 16. 32-bit divides run without a branch to a second path.
   Six small test programs against build 18 (Mac): number loops about +20%, table lookups +10%, sorting +25-30%,

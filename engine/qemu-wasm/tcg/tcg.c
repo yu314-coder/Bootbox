@@ -6589,75 +6589,13 @@ static int bb_region_member_idx(uint32_t t)
  */
 uint32_t bb_gc_stats[4] __attribute__((used)) = { 0x47434348 };  /* [1] regions with it, [2] locals, [3] loads replaced */
 __thread int bb_region_ngc;  /* locals in the region just built */
-static uint8_t *bb_out_l2(uint8_t *p, uint8_t op, uint32_t local)
-{
-    *p++ = op; *p++ = 0x80 | (local & 0x7f); *p++ = local >> 7;
-    return p;
-}
-
-/* ldpage: turn on the loads of the members in `on`, three locals each from `base`. Returns how many */
-static int bb_region_ldpage(uint32_t on, uint32_t base)
-{
-    int n = 0;
-
-    for (int i = 0; i < bbr.n; i++) {
-        struct bb_region_member *m = &bbr.m[i];
-        for (uint32_t x = 0; (on >> i & 1) && x + 2 < m->ngc; x++) {
-            struct bb_gcent *e = &bbr.gc[m->gc_base + x], *hit = NULL, *upd = NULL;
-            if (e->kind != 5 || n >= BB_LDPAGE_SITES) {
-                continue;
-            }
-            for (uint32_t y = x + 1; y < m->ngc && !upd; y++) {      /* the lookup's own entries lie between */
-                struct bb_gcent *f = &bbr.gc[m->gc_base + y];
-                if (f->kind == 6 && !hit) {
-                    hit = f;
-                } else if (f->kind == 7) {
-                    upd = f;
-                }
-            }
-            if (!hit || !upd) {
-                continue;
-            }
-            uint8_t *b = bbr.arena + m->body_off, *p = b + e->off;
-            uint32_t tag = base + 3 * n, add = tag + 1, cnt = tag + 2, max = 4096 - (1 << e->idx);
-            /* addr - tag <=u 4096 - size */
-            *p++ = 0x20; *p++ = e->reg;
-            p = bb_out_l2(p, 0x20, tag);
-            *p++ = 0x7d;
-            *p++ = 0x42; *p++ = 0x80 | (max & 0x7f); *p++ = max >> 7;
-            *p++ = 0x58;
-            tcg_debug_assert(p == b + e->off + BB_LDPAGE_LA);
-            p = b + hit->off;
-            *p++ = 0x20; *p++ = e->reg;
-            p = bb_out_l2(p, 0x20, add);
-            *p++ = 0x7c; *p++ = 0x21; *p++ = TMP64_0_IDX;
-            p = b + upd->off;
-            p = bb_out_l2(p, 0x20, cnt);
-            *p++ = 0x42; *p++ = 0x80 | (BB_LDPAGE_MAX & 0x7f); *p++ = BB_LDPAGE_MAX >> 7;
-            *p++ = 0x54; *p++ = 0x04; *p++ = 0x40;
-            p = bb_out_l2(p, 0x20, cnt);
-            *p++ = 0x42; *p++ = 1; *p++ = 0x7c;
-            p = bb_out_l2(p, 0x21, cnt);
-            *p++ = 0x20; *p++ = e->reg; *p++ = 0x42; *p++ = 0x80; *p++ = 0x60; *p++ = 0x83;  /* & -4096 */
-            p = bb_out_l2(p, 0x21, tag);
-            *p++ = 0x20; *p++ = TMP64_0_IDX; *p++ = 0x20; *p++ = e->reg; *p++ = 0x7d;
-            p = bb_out_l2(p, 0x21, add);
-            *p++ = 0x0b;
-            tcg_debug_assert(p == b + upd->off + BB_LDPAGE_LC);
-            n++;
-        }
-    }
-    return n;
-}
-
-static int bb_region_gcache(uint32_t *off, uint32_t *all)
+static int bb_region_gcache(uint32_t *off)
 {
     int8_t local[GC_MAX];
     int n = 0;
-    uint32_t reach[BB_REGION_MAX] = { 0 }, far[BB_REGION_MAX] = { 0 }, cyc = 0;
+    uint32_t reach[BB_REGION_MAX] = { 0 }, cyc = 0;
     int ncyc = 0, nfp = 0;
 
-    *all = 0;
     if (bbr.gc_bad) {
         return 0;
     }
@@ -6667,21 +6605,13 @@ static int bb_region_gcache(uint32_t *off, uint32_t *all)
             int j = bb_region_member_idx(bbr.m[i].target[w]);
             reach[i] |= j >= 0 ? 1u << j : 0;
         }
-        far[i] = reach[i];
-        for (uint32_t x = 0; x < bbr.m[i].npatch; x++) {
-            struct bb_rpatch *r = &bbr.patch[bbr.m[i].patch_base + x];
-            int j = r->kind == BB_RPATCH_GOTO && r->which >= 2 ? bb_region_member_idx(r->target) : -1;
-            far[i] |= j >= 0 ? 1u << j : 0;
-        }
     }
     for (int v = 0; v < bbr.n; v++) {
         for (int i = 0; i < bbr.n; i++) {
             reach[i] |= reach[i] >> v & 1 ? reach[v] : 0;
-            far[i] |= far[i] >> v & 1 ? far[v] : 0;
         }
     }
     for (int i = 0; i < bbr.n; i++) {
-        *all |= far[i] & (1u << i);             /* on any loop, one through indirect jumps too */
         if (reach[i] >> i & 1) {
             cyc |= 1u << i;
             ncyc++;
@@ -6779,11 +6709,9 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
         return NULL;
     }
     uint32_t gcoff[GC_MAX];
-    uint32_t loop;
-    int ngc = bb_region_gcache(gcoff, &loop);
-    /* locals from GC_LOCAL_BASE: the registers, `dirty`, `broken`, three per load */
-    int nld = bb_region_ldpage(loop, GC_LOCAL_BASE + ngc + 2);
-    bool cached = ngc || nld;
+    /* locals from GC_LOCAL_BASE: the registers, `dirty`, `broken` */
+    int ngc = bb_region_gcache(gcoff);
+    bool cached = ngc != 0;
     bb_region_ngc = cached;
     for (int i = 0; i < k && cached; i++) {
         struct bb_region_member *m = &bbr.m[i];
@@ -6920,7 +6848,7 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
         memcpy(p, mod_header_d_locals_xc, sizeof(mod_header_d_locals_xc));
         *p += 1;
         p += sizeof(mod_header_d_locals_xc);
-        uint32_t nl = ngc + 2 + 3 * nld;            /* the registers, `dirty`, `broken`, the loads */
+        uint32_t nl = ngc + 2;                      /* the registers, `dirty`, `broken` */
         *p++ = 0x80 | (nl & 0x7f); *p++ = nl >> 7; *p++ = 0x7e;
     } else if (bbr.xc) {
         memcpy(p, mod_header_d_locals_xc, sizeof(mod_header_d_locals_xc));
@@ -6973,7 +6901,7 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
         *p++ = 0x21; *p++ = GC_LOCAL_BASE + ngc + 1;
     }
     *p++ = 0x03; *p++ = 0x40;                       /* loop $R */
-    if (cached) {                                   /* sel < k: the cached registers from env, no pages */
+    if (cached) {                                   /* sel < k: the cached registers from env */
         *p++ = 0x20; *p++ = TMP32_LOCAL_ENV_IDX;
         *p++ = 0x41; *p++ = k;
         *p++ = 0x49; *p++ = 0x04; *p++ = 0x40;
@@ -6991,16 +6919,6 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
             *p++ = 0x21; *p++ = GC_LOCAL_BASE + i;
         }
         *p++ = 0x42; *p++ = 0; *p++ = 0x21; *p++ = GC_LOCAL_BASE + ngc;
-        for (int i = 0; i < nld; i++) {
-            uint32_t tag = GC_LOCAL_BASE + ngc + 2 + 3 * i;
-            *p++ = 0x42;                            /* 1 << 63: no guest address is near it */
-            memset(p, 0x80, 9);
-            p += 9;
-            *p++ = 0x7f;
-            p = bb_out_l2(p, 0x21, tag);
-            *p++ = 0x42; *p++ = 0;
-            p = bb_out_l2(p, 0x21, tag + 2);
-        }
         *p++ = 0x0b;
     }
     for (int i = 0; i < (fast ? 2 * k : k); i++) {

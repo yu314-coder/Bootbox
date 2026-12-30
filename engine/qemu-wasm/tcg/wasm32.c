@@ -201,17 +201,27 @@ int wasm_jc_inline = 1;        /* jcinl: indirect jumps look their target up in 
 struct bb_ind_site bb_ind_tab[BB_IND_TAB];
 __thread uint64_t bb_last_lookup_pc;
 #define BB_IND_RECORD(site_, target_) do { \
-        struct bb_ind_site *e_ = &bb_ind_tab[((uint32_t)(uintptr_t)(site_) >> 2) & (BB_IND_TAB - 1)]; \
-        uint32_t t_ = (uint32_t)(uintptr_t)(target_); \
-        if (unlikely(e_->site != (uint32_t)(uintptr_t)(site_))) { \
+        uint32_t s_ = (uint32_t)(uintptr_t)(site_), t_ = (uint32_t)(uintptr_t)(target_); \
+        struct bb_ind_site *e_ = &bb_ind_tab[BB_IND_SLOT(s_)]; \
+        if (unlikely(e_->site != s_)) { \
+            uint32_t k_ = e_->keep;     /* read once: other vCPUs count here too */ \
+            if (k_) { \
+                e_->keep = k_ - 1; \
+                break; \
+            } \
             e_->more[0] = e_->more[1] = e_->more[2] = 0; \
-        } else if (e_->target != t_) { \
-            uint32_t p_ = e_->target; \
-            for (int i_ = 0; i_ < BB_IND_MORE && p_ != t_; i_++) { \
-                uint32_t q_ = e_->more[i_]; e_->more[i_] = p_; p_ = q_; \
+        } else { \
+            if (e_->keep < BB_IND_KEEP) { \
+                e_->keep++; \
+            } \
+            if (e_->target != t_) { \
+                uint32_t p_ = e_->target; \
+                for (int i_ = 0; i_ < BB_IND_MORE && p_ != t_; i_++) { \
+                    uint32_t q_ = e_->more[i_]; e_->more[i_] = p_; p_ = q_; \
+                } \
             } \
         } \
-        e_->site = (uint32_t)(uintptr_t)(site_); e_->target = t_; \
+        e_->site = s_; e_->target = t_; \
         e_->pc = bb_last_lookup_pc; \
     } while (0)
 
@@ -2856,9 +2866,6 @@ void bootbox_tune_init(void)
             } else if (!strcmp(key, "gcache")) {
                 extern int bb_gcache;
                 bb_gcache = v < 0 || v > 2 ? 1 : v;
-            } else if (!strcmp(key, "ldpage")) {
-                extern int bb_ld_page;
-                bb_ld_page = v != 0;
             } else if (!strcmp(key, "onelink")) {
                 extern int bb_one_link;
                 bb_one_link = v != 0;
