@@ -12,7 +12,8 @@ Module['arguments'] =
     //    DLLs) is far bigger than python's, and 192 caused retranslation churn on app loads.
     //    The old "within noise" verdict was measured on flask imports, pre-wine. The 3392MB
     //    heap (build 70) has room: ~943 data + 1536 RAM + 256 tb + overhead ≈ 2.9GB.
-    //  • mitigations=off is a NO-OP here (the emulated CPU reports "Not affected" → KPTI etc. never on).
+    //  • mitigations=off: image v6 has no such workarounds; this only stops its "not compiled with
+    //    retpoline" line at every boot.
     //  • KEPT (free, real boot-work cuts that scale on the ~15× slower iPad): cryptomgr.notests (skip
     //    boot crypto self-tests), nowatchdog/nosoftlockup (no periodic watchdog hrtimers), audit=0,
     //    tsc=reliable + no_timer_check (skip clocksource watchdog/checks), random.trust_cpu=on.
@@ -24,7 +25,7 @@ Module['arguments'] =
     "-L", "/pack/",
     "-drive", "if=virtio,format=raw,file=/pack/rootfs.bin",
     "-kernel", "/pack/bzImage",
-    "-append", "nohz=on console=ttyS0,115200n8 root=/dev/vda rootwait ro quiet loglevel=4 nowatchdog nosoftlockup audit=0 tsc=reliable no_timer_check cryptomgr.notests random.trust_cpu=on QEMU_MODE=1 init=/sbin/tini -- /sbin/init",
+    "-append", "nohz=on console=ttyS0,115200n8 root=/dev/vda rootwait ro quiet loglevel=4 nowatchdog nosoftlockup audit=0 mitigations=off tsc=reliable no_timer_check cryptomgr.notests random.trust_cpu=on QEMU_MODE=1 init=/sbin/tini -- /sbin/init",
     "-virtfs", "local,path=/,mount_tag=wasi0,security_model=passthrough,id=wasi0",
     "-virtfs", "local,path=/pack,mount_tag=wasi1,security_model=passthrough,id=wasi1",
     "-nic", "none"

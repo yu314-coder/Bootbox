@@ -16,12 +16,12 @@
   // longer listed.) No one-tap Windows: Windows 98 SE / 2000 are Microsoft software (App Review 5.2.1),
   // removed again in build 13 at the user's direction (Nov 9 2026). Your own images still boot (imports).
   const SYSTEMS = [
-    { id: "x64pwd", name: "Linux (Desktop)", sub: "64-bit Linux desktop · windows, taskbar, terminal, file manager, web browser", icon: "🖥️", svg: "desktop", tag: "DESKTOP", dlMB: 407,
+    { id: "x64pwd", name: "Linux (Desktop)", sub: "64-bit Linux desktop · windows, taskbar, terminal, file manager, web browser", icon: "🖥️", svg: "desktop", tag: "DESKTOP", dlMB: 427,
       guest: "x64pwd", ram: 1536,
-      note: "A full-screen 64-bit (x86_64) Linux desktop: windows (Openbox) + taskbar/clock (tint2), a terminal, a file manager, a web browser (WebKit) and Python 3.12 with pip. Tap Apps (bottom-left) or right-click the desktop for programs; the Benchmarks icon runs CPU-Z, 7-Zip and more. The screen is shown straight from the emulator's memory (no VNC) in full colour, shaped like this screen. Downloaded once (~400 MB), then the guest disk is read straight from this device's storage as needed." },
-    { id: "x64pw", name: "Linux (Terminal)", sub: "64-bit Linux console · Python 3.12 + pip · Wine for .exe · internet", icon: "🐍", svg: "terminal", tag: "TERMINAL", dlMB: 310,
+      note: "A full-screen 64-bit (x86_64) Linux desktop: windows (Openbox) + taskbar/clock (tint2), a terminal, a file manager, a web browser (WebKit) and Python 3.12 with pip. Tap Apps (bottom-left) or right-click the desktop for programs; the Benchmarks icon runs CPU-Z, 7-Zip and more. The screen is shown straight from the emulator's memory (no VNC) in full colour, shaped like this screen. Downloaded once (~430 MB), then the guest disk is read straight from this device's storage as needed." },
+    { id: "x64pw", name: "Linux (Terminal)", sub: "64-bit Linux console · Python 3.12 + pip · Wine for .exe · internet", icon: "🐍", svg: "terminal", tag: "TERMINAL", dlMB: 294,
       guest: "x64pw", ram: 1536,
-      note: "64-bit (x86_64) Alpine Linux in a terminal — cores 1–8 in UEFI Setup. Python 3.12 + pip, Wine (32 & 64-bit .exe) and real internet. Terminal on the LEFT; the panel on the RIGHT has quick buttons and shows graphical output when you start an X app or a Wine .exe. Downloaded once (~310 MB), then the guest disk is read straight from this device's storage as needed." },
+      note: "64-bit (x86_64) Alpine Linux in a terminal — cores 1–8 in UEFI Setup. Python 3.12 + pip, Wine (32 & 64-bit .exe) and real internet. Terminal on the LEFT; the panel on the RIGHT has quick buttons and shows graphical output when you start an X app or a Wine .exe. Downloaded once (~294 MB), then the guest disk is read straight from this device's storage as needed." },
     { id: "android64", name: "Android", sub: "Android 12 ARM64 · runs ARM apps · GPU-accelerated · Pixel-style launcher · quad-core", icon: "🤖", svg: "android", tag: "ANDROID", dlMB: 903,
       guest: "android64", ram: 1024,
       note: "Android 12 for ARM64 (arm64-v8a), so apps with ARM-only native code run. 4 emulated cores; every screen is drawn on the iPad's GPU (Bootbox GPU bridge). It resumes from a snapshot taken at the home screen (Lawnchair launcher, Back / Home / Recents buttons), so it opens in seconds instead of a multi-minute cold boot. Touch the screen directly — touches go straight to Android's touchscreen and a dot shows each finger; ⌨ Keyboard types text. Web (on the home screen) is a browser with tabs that runs inside Android. Downloaded once (~1 GB). No Google Play." },
@@ -665,7 +665,7 @@
     hooks = hooks || {};
     ensureStyle();
     const DEF = { ram: 256, cores: 2, bootOrder: "cd-hd", netInternet: true, resumeState: true, bgRun: "About 30 s",
-      cpuFeatures: ALL_CPU_FEATURES.slice(), isaChoice: "all", verboseBoot: false, autoBoot: 0, defaultBoot: "last", interp: "fast", jitPreset: "balanced", mitigationsOff: false, kernelExtra: "" };
+      cpuFeatures: ALL_CPU_FEATURES.slice(), isaChoice: "all", verboseBoot: false, autoBoot: 0, defaultBoot: "last", interp: "fast", jitPreset: "balanced", kernelExtra: "" };
     let s = Object.assign({}, DEF, readCfg());
     // default: every feature (one session runs programs built for any of them); the old SSE3/AVX2
     // choice of earlier builds is not carried over
@@ -812,8 +812,6 @@
             help: "On (default): OpenGL programs in Linux (Desktop) — glmark2, the GPU benchmark, 3D apps — draw on the iPad's GPU through the Bootbox GPU bridge (WebGL), and the emulated CPU only prepares the commands. It also carries the desktop's direct display (desktop v21): the screen is read straight from the emulator's memory and the pointer and keys go to a virtual tablet and keyboard, with no VNC server in Linux. Off: everything is drawn by Mesa's software renderer (llvmpipe) on the emulated CPU and the desktop is shown over VNC, as before. If WebGL is not available, Linux uses the software renderer by itself. One OpenGL program uses the GPU at a time; a second one opened at the same time draws in software. Applies on the next boot." },
           { t: "sep", label: "Linux Kernel" },
           { t: "note", text: "Linux (Desktop) and Linux (Terminal) boot a real Linux 6.1 kernel. These options change its command line for the next boot — like editing a GRUB entry. Android and the Windows images don't use them. If a boot goes wrong, switch them back here (or clear the extra parameters) and boot again." },
-          { t: "toggle", label: "CPU Vulnerability Mitigations", sub: "Spectre / Meltdown workarounds inside the guest", key: "__mit", value: !s.mitigationsOff,
-            help: "On: the guest kernel's default workarounds for Spectre-type CPU bugs — retpolines (every indirect call in the kernel goes through a return-trick sequence) and return-buffer filling on each task switch. Off adds mitigations=off. They target speculation inside a real x86 CPU; Bootbox's emulated CPU doesn't speculate, so here they protect nothing. Measured here, turning them off saves very little: about 2-3% of the work in system calls and none in starting programs (the emulated CPU is an AMD model, which needs only the light retpoline workaround). Linux (Desktop) images from v29 on are built without these workarounds, so for them this changes nothing. Applies on the next boot." },
           { t: "toggle", label: "Show All Kernel Messages", sub: "verbose boot (loglevel=7)", key: "verboseBoot",
             help: "Prints every kernel message while Linux boots (adds loglevel=7; normally only warnings show). You see them in Linux (Terminal)'s console — useful when a boot stops somewhere and you want to see where. Printing costs a little boot time. Applies on the next boot." },
           { t: "text", label: "Extra Kernel Parameters", key: "kernelExtra", placeholder: "e.g. maxcpus=2",
@@ -887,7 +885,7 @@
     bootBtnS.onclick = () => doAction("boot:" + prefSys.id);
     // unsaved-changes marker: the settings as they were when Setup opened (or after the async reads)
     const snap = () => JSON.stringify([s.ram, s.cores, s.pcCores, s.bootOrder, s.netInternet, s.resumeState, s.bgRun, s.cpuFeatures, s.isaChoice,
-      s.verboseBoot, s.autoBoot, s.defaultBoot, s.interp, s.jitPreset, s.mitigationsOff, String(s.kernelExtra || "").trim()]);
+      s.verboseBoot, s.autoBoot, s.defaultBoot, s.interp, s.jitPreset, String(s.kernelExtra || "").trim()]);
     let base = null;
     const dirty = () => base !== null && snap() !== base;
 
@@ -901,11 +899,9 @@
       }
     }
 
-    // a few rows show/edit something that isn't a plain setting
-    const getV = (f) => f.key === "__mit" ? !s.mitigationsOff : s[f.key];
+    const getV = (f) => s[f.key];
     function setV(f, v) {
-      if (f.key === "__mit") s.mitigationsOff = !v;
-      else s[f.key] = v;
+      s[f.key] = v;
       if (f.key === "isaChoice") s.cpuFeatures = v === "all" ? ALL_CPU_FEATURES.slice() : v === "std" ? [] : s.cpuFeatures.slice();
     }
     // CPU features: on = also what it needs; off = also what needs it
@@ -1017,7 +1013,7 @@
       writeCfg({ ram: s.ram, bootOrder: s.bootOrder, netInternet: s.netInternet, resumeState: s.resumeState,
         bgRun: s.bgRun, autoBoot: +s.autoBoot || 0, defaultBoot: s.defaultBoot || "last",
         cpuFeatures: s.cpuFeatures.slice(), isaMode: s.isaChoice, isa: s.cpuFeatures.includes("avx2") ? "AVX2 (x86-64-v3)" : "SSE3 (standard)",
-        jitPreset: s.jitPreset, mitigationsOff: !!s.mitigationsOff, verboseBoot: !!s.verboseBoot, kernelExtra: String(s.kernelExtra || "").trim() });
+        jitPreset: s.jitPreset, verboseBoot: !!s.verboseBoot, kernelExtra: String(s.kernelExtra || "").trim() });
       // Apply the background-execution choice to the native keep-alive (UserDefaults + re-arm).
       try { if (onDevice() && BG_SEC[s.bgRun] != null) Bridge.call("system", "setBackgroundGrace", { seconds: BG_SEC[s.bgRun] }); } catch (e) {}
       // Mirror the internet + resume toggles into the emulator's own config (it reads

@@ -91,12 +91,22 @@
  },
  {
   "guest": "linux-terminal",
+  "v": 6,
+  "api": 1,
+  "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux64-v6/qemu64-v6-rootfs.data.gz",
+  "name": "qemu64-v6-rootfs-901314560.data.gz",
+  "size": 293795759,
+  "loadjs": "Bootbox/web/vendor/qemu-aload/load.js",
+  "notes": "Faster guest kernel: programs start with 42% fewer instructions; smaller download"
+ },
+ {
+  "guest": "linux-terminal",
   "v": 5,
   "api": 1,
   "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux64-v5/qemu64-v5-rootfs.data.gz",
   "name": "qemu64-v5-rootfs-945742898.data.gz",
   "size": 309846482,
-  "loadjs": "Bootbox/web/vendor/qemu-aload/load.js",
+  "loadjs": "guest-index/load-terminal-v5.js",
   "notes": "Alpine, Python, Wine"
  },
  {

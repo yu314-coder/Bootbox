@@ -130,11 +130,13 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
-- **Programs start faster in Linux** (Linux Desktop image v29): the guest's kernel is built for speed, without its
+- **Programs start faster in Linux** (Linux Desktop image v29, Linux Terminal image v6): the guest's kernel is built for speed, without its
   internal debug checks and without the workarounds for side channels in real CPUs, which do nothing on an
   emulated one; stack overflow checks and random stack offsets stay. Starting a program takes 42% fewer
   instructions, touching new memory 43%, opening and reading a file 31%. Side by side on the Mac: 300 small programs
-  28% less time, the text editor 26%, a Python start with several modules 18%. CPU-Z and glmark2 do not change.
+  28% less time on the desktop and 37-44% less in the Terminal, the text editor 26%, a Python start with several
+  modules 18-22%. CPU-Z and glmark2 do not change. The Terminal download is 16 MB smaller. The setup page's switch
+  for the kernel's CPU vulnerability workarounds is gone: neither Linux image contains them any more.
 - **Function calls keep their speed in Linux and on your own images:** the list of targets an indirect jump
   remembers can no longer be wiped by a jump that runs once, so a busy function and its callers are compiled
   together every time. A small call test takes about 20% less time than in build 19 (Mac) and no longer varies
@@ -272,7 +274,7 @@ how the cache is kept small.
 | System | Arch | Cores | Highlights | Download |
 |---|---|---|---|---|
 | **Linux (Desktop)** | x86-64 | **1–8 (default 2)** | Openbox + tint2 desktop · **WebKit web browser** · PCManFM · terminal · Python 3.12 · **Benchmarks hub** (CPU-Z, 7-Zip, sysbench, glmark2, web) | ~410 MB, once |
-| **Linux (Terminal)** | x86-64 | **1–8 (default 2)** | Alpine · Python 3.12 + pip · real internet · file browser · `mc` · **wine-staging 11.5, esync on by default, warm prefix** | ~310 MB, once |
+| **Linux (Terminal)** | x86-64 | **1–8 (default 2)** | Alpine · Python 3.12 + pip · real internet · file browser · `mc` · **wine-staging 11.5, esync on by default, warm prefix** | ~294 MB, once |
 | **Android 12 AOSP** | **ARM64** | 4 | Full Android framework + ART (arm64-v8a, so apps with ARM-only code run) · drawn on the device's GPU · direct multi-touch · Lawnchair home · **web browser** (tabs, address / search bar) · **▤ Shell** (root terminal) · internet · resumes from a home-screen snapshot in seconds · writable `/data` | ~1 GB, once |
 | **Your own images** | i686 (v86), or x86-64 PC with 2–8 cores | **1–8 (default 1)** | Import `.iso`/`.img` (for example your own Windows install media) via the Files app; with 1 core, paired save-states resume in ~1 s; with 2–8 cores (UEFI Setup › Advanced) the image runs as a multi-core PC on the 64-bit engine | — |
 

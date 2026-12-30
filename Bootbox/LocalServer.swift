@@ -100,7 +100,7 @@ final class LocalServer {
         // in page memory — that whole-pack transfer failed on the iPad with "TypeError: Load failed".
         // Until a pack is expanded, the .gz mappings below keep the old whole-file path working.
         let expandedPacks: [String: String] = [
-            "vendor/qemu-aload/qemu-system-x86_64.data": "qemu64-v5-rootfs-945742898.data",
+            "vendor/qemu-aload/qemu-system-x86_64.data": "qemu64-v6-rootfs-901314560.data",
             "vendor/qemu-desktop/qemu-system-x86_64.data": "qemu-desktop29-rootfs-1249599488.data",
             "vendor/qemu-android/qemu-system-x86_64.data": "qemu-android64-arm16-1957645161.data",
             "vendor/qemu-aarch64/qemu-system-aarch64.data": "qemu-aarch64-rootfs-265519785.data",
@@ -115,7 +115,7 @@ final class LocalServer {
         // Cache filename is size-tagged so a rebuilt image re-downloads instead of size-mismatching
         // load.js (keep in sync with emulator.js ROOTFS_REMOTE.name).
         if rel == "vendor/qemu-aload/qemu-system-x86_64.data.gz" {
-            let cached = VMStorage.importsDir().appendingPathComponent("qemu64-v5-rootfs-945742898.data.gz")
+            let cached = VMStorage.importsDir().appendingPathComponent("qemu64-v6-rootfs-901314560.data.gz")
             return FileManager.default.fileExists(atPath: cached.path) ? cached : nil
         }
         // ARM64 (aarch64) guest: BOTH the engine wasm and the rootfs are download-on-demand (neither

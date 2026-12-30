@@ -8,7 +8,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v29/qemu-desktop29-rootfs.data.gz",
     "name": "qemu-desktop29-rootfs-1249599488.data.gz",
     "size": 427290597,
-    "mb": 407,
+    "mb": 427,
     "rawSize": 1249599488,
     "files": [
      {
@@ -55,7 +55,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v28/qemu-desktop28-rootfs.data.gz",
     "name": "qemu-desktop28-rootfs-1249075136.data.gz",
     "size": 426783119,
-    "mb": 407,
+    "mb": 427,
     "rawSize": 1249075136,
     "files": [
      {
@@ -102,7 +102,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v27/qemu-desktop27-rootfs.data.gz",
     "name": "qemu-desktop27-rootfs-1232902080.data.gz",
     "size": 421769655,
-    "mb": 402,
+    "mb": 422,
     "rawSize": 1232902080,
     "files": [
      {
@@ -149,7 +149,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v26/qemu-desktop26-rootfs.data.gz",
     "name": "qemu-desktop26-rootfs-1232902080.data.gz",
     "size": 421771426,
-    "mb": 402,
+    "mb": 422,
     "rawSize": 1232902080,
     "files": [
      {
@@ -196,7 +196,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v25/qemu-desktop25-rootfs.data.gz",
     "name": "qemu-desktop25-rootfs-1232902080.data.gz",
     "size": 421771260,
-    "mb": 402,
+    "mb": 422,
     "rawSize": 1232902080,
     "files": [
      {
@@ -243,7 +243,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v24/qemu-desktop24-rootfs.data.gz",
     "name": "qemu-desktop24-rootfs-1232902080.data.gz",
     "size": 421772897,
-    "mb": 402,
+    "mb": 422,
     "rawSize": 1232902080,
     "files": [
      {
@@ -290,7 +290,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v23/qemu-desktop23-rootfs.data.gz",
     "name": "qemu-desktop23-rootfs-1232902080.data.gz",
     "size": 421772554,
-    "mb": 402,
+    "mb": 422,
     "rawSize": 1232902080,
     "files": [
      {
@@ -337,7 +337,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v22/qemu-desktop22-rootfs.data.gz",
     "name": "qemu-desktop22-rootfs-1216733120.data.gz",
     "size": 416760204,
-    "mb": 397,
+    "mb": 417,
     "rawSize": 1216733120,
     "files": [
      {
@@ -384,7 +384,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v21/qemu-desktop21-rootfs.data.gz",
     "name": "qemu-desktop21-rootfs-1216733120.data.gz",
     "size": 416759099,
-    "mb": 397,
+    "mb": 417,
     "rawSize": 1216733120,
     "files": [
      {
@@ -428,12 +428,59 @@
   ],
   "linux-terminal": [
    {
+    "v": 6,
+    "api": 1,
+    "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux64-v6/qemu64-v6-rootfs.data.gz",
+    "name": "qemu64-v6-rootfs-901314560.data.gz",
+    "size": 293795759,
+    "mb": 294,
+    "rawSize": 901314560,
+    "files": [
+     {
+      "filename": "/pack/bios-256k.bin",
+      "start": 0,
+      "end": 262144
+     },
+     {
+      "filename": "/pack/bzImage",
+      "start": 262144,
+      "end": 4612096
+     },
+     {
+      "filename": "/pack/efi-virtio.rom",
+      "start": 4612096,
+      "end": 4772864
+     },
+     {
+      "filename": "/pack/kvmvapic.bin",
+      "start": 4772864,
+      "end": 4782080
+     },
+     {
+      "filename": "/pack/linuxboot_dma.bin",
+      "start": 4782080,
+      "end": 4783616
+     },
+     {
+      "filename": "/pack/rootfs.bin",
+      "start": 4783616,
+      "end": 901275136
+     },
+     {
+      "filename": "/pack/vgabios-stdvga.bin",
+      "start": 901275136,
+      "end": 901314560
+     }
+    ],
+    "notes": "Faster guest kernel: programs start with 42% fewer instructions; smaller download"
+   },
+   {
     "v": 5,
     "api": 1,
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux64-v5/qemu64-v5-rootfs.data.gz",
     "name": "qemu64-v5-rootfs-945742898.data.gz",
     "size": 309846482,
-    "mb": 295,
+    "mb": 310,
     "rawSize": 945742898,
     "files": [
      {
@@ -487,7 +534,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/android64-v15/qemu-android64-v15.data.gz",
     "name": "qemu-android64-arm15-2441148485.data.gz",
     "size": 1111814368,
-    "mb": 1060,
+    "mb": 1112,
     "rawSize": 2441148485,
     "files": [
      {
@@ -529,7 +576,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/android64-v16/qemu-android64-v16.data.gz",
     "name": "qemu-android64-arm16-1957645161.data.gz",
     "size": 947165764,
-    "mb": 903,
+    "mb": 947,
     "rawSize": 1957645161,
     "files": [
      {
@@ -573,7 +620,7 @@
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/android64-phone1/qemu-android64-phone1.data.gz",
     "name": "qemu-android64-phone1-1833623170.data.gz",
     "size": 930086464,
-    "mb": 887,
+    "mb": 930,
     "rawSize": 1833623170,
     "files": [
      {

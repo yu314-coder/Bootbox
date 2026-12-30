@@ -200,7 +200,7 @@ Module['FS_createPath']("/", "pack", true, true);
     }
     // Bootbox guest updates: a newer guest pack (run.js opts.pack, from the hosted version list) brings its own
     // file table - plain data, same shape as the built-in one below.
-    loadPackage((typeof self !== "undefined" && self.BootboxPackIndex) || {"files": [{"filename": "/pack/bios-256k.bin", "start": 0, "end": 262144}, {"filename": "/pack/bzImage", "start": 262144, "end": 3883616}, {"filename": "/pack/efi-virtio.rom", "start": 3883616, "end": 4044384}, {"filename": "/pack/kvmvapic.bin", "start": 4044384, "end": 4053600}, {"filename": "/pack/linuxboot_dma.bin", "start": 4053600, "end": 4055136}, {"filename": "/pack/rootfs.bin", "start": 4055136, "end": 900546656}, {"filename": "/pack/vgabios-stdvga.bin", "start": 900546656, "end": 900586080}, {"filename": "/pack/vm.state", "start": 900586080, "end": 945742898}], "remote_package_size": 945742898});
+    loadPackage((typeof self !== "undefined" && self.BootboxPackIndex) || {"files": [{"filename": "/pack/bios-256k.bin", "start": 0, "end": 262144}, {"filename": "/pack/bzImage", "start": 262144, "end": 4612096}, {"filename": "/pack/efi-virtio.rom", "start": 4612096, "end": 4772864}, {"filename": "/pack/kvmvapic.bin", "start": 4772864, "end": 4782080}, {"filename": "/pack/linuxboot_dma.bin", "start": 4782080, "end": 4783616}, {"filename": "/pack/rootfs.bin", "start": 4783616, "end": 901275136}, {"filename": "/pack/vgabios-stdvga.bin", "start": 901275136, "end": 901314560}], "remote_package_size": 901314560});
 
   })();
 

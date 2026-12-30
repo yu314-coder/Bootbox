@@ -21,7 +21,7 @@ for e in entries:
     m = re.search(r'\{"files": \[.*?\], "remote_package_size": (\d+)\}', src)
     meta = json.loads(m.group(0))
     rec = {"v": e["v"], "api": e["api"], "url": e["url"], "name": e["name"], "size": e["size"],
-           "mb": round(e["size"] / 1048576), "rawSize": meta["remote_package_size"], "files": meta["files"]}
+           "mb": round(e["size"] / 1e6), "rawSize": meta["remote_package_size"], "files": meta["files"]}
     assert rec["name"].endswith("-%d.data.gz" % rec["rawSize"]), "cache name must carry the expanded size"
     end = 0
     for f in sorted(meta["files"], key=lambda f: f["start"]):

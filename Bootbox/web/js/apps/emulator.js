@@ -44,7 +44,7 @@
       // built around blocks that stay very hot after compiling alone - CoreMark 2735, sysbench 277 / 644,
       // CPU-Z six times 10.7-12.6 / 28-32 (regions for every hot block: 2 passes; regtier 20000: 5).
       base: "vendor/qemu-aload/", url: "", ram: 1536, tune: { max: 40000, tsc: 1, lazywasm: 1, share: 1, gcmem: 300, regtier: 200000 }, fastTci: true,
-      pack: { key: "linux-terminal", v: 5, api: [1, 1] },   // guest updates: see PACK_INDEX_URL below
+      pack: { key: "linux-terminal", v: 6, api: [1, 1] },   // guest updates: see PACK_INDEX_URL below
       cpuModelId: "Bootbox x86-64 (emulated in WebAssembly)" },   // CPU-Z "Specification" (run.js)
     // Lightweight graphical desktop: its OWN image. openbox/tint2 + a bash terminal, PCManFM, the bbweb
     // browser (WebKitGTK, v10) + Dillo, Python, mc, CPU-Z/glmark2 (v9). Reuses the x86_64 engine (wasm shared from
@@ -107,8 +107,9 @@
       // (cmd/notepad/winecfg/regedit/winemine first-runs paid at build time), FontSmoothing off,
       // Xvnc early-start kept. Pairs with the 3392MB-heap cx16 engine + tb-size 256 (wine's PE
       // working set). Mac-verified: boot t+25s, wrapper+esync live, X-IS-UP.
-      { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux64-v5/qemu64-v5-rootfs.data.gz",
-        name: "qemu64-v5-rootfs-945742898.data.gz", mb: 310, size: 309846482 },
+      // v6 (Dec 2026): the desktop image's faster kernel (see linux-desktop v29), and no saved machine state any more (45 MB, unused).
+      { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux64-v6/qemu64-v6-rootfs.data.gz",
+        name: "qemu64-v6-rootfs-901314560.data.gz", mb: 294, size: 293795759 },
     ] },
     "vendor/qemu-aarch64/": { files: [
       { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-arm64-v1/qemu-aarch64-engine.wasm.gz",
@@ -144,7 +145,7 @@
       // v29 (Dec 2026): guest kernel built for speed, without the debug checks and the workarounds for real-CPU
       // side channels (no effect on an emulated CPU): 42% fewer instructions to start a program.
       { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v29/qemu-desktop29-rootfs.data.gz",
-        name: "qemu-desktop29-rootfs-1249599488.data.gz", mb: 407, size: 427290597 },
+        name: "qemu-desktop29-rootfs-1249599488.data.gz", mb: 427, size: 427290597 },
     ] },
     // Android is a full AOSP x86_64 userspace on Bootbox's QEMU guest kernel.
     // The rootfs is download-on-demand; the x86_64 engine is shared with Linux.
@@ -355,7 +356,7 @@
     state(id) {
       const g = GUESTS.find((x) => x.id === id);
       const c = g ? packChoices(g) : [];
-      return { choices: c.map((e) => ({ v: e.v, name: e.name, mb: e.mb || Math.round(e.size / 1048576), builtin: !!e.builtin })) };
+      return { choices: c.map((e) => ({ v: e.v, name: e.name, mb: e.mb || Math.round(e.size / 1e6), builtin: !!e.builtin })) };
     },
   };
   if (onBridge()) setTimeout(() => { refreshPackIndex(); }, 1500);   // early, so the boot menu can say "update"
@@ -373,7 +374,7 @@
     hooks = hooks || {};
     const escH = (t) => String(t == null ? "" : t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
     const sysName = g.android ? "Android" : (g.name || "Linux").replace(/\s*\(64-bit.*$/, "");
-    // decimal units, like the boot menu's "310 MB" and the storage figures iOS shows
+    // decimal units, like the boot menu's "294 MB" and the storage figures iOS shows
     const size = (b) => b >= 1e9 ? (b / 1e9).toFixed(b >= 1e10 ? 0 : 1) + " GB" : Math.max(0, Math.round(b / 1e6)) + " MB";
     const dur = (sec) => sec < 60 ? "under a minute" : sec < 5400 ? "about " + Math.round(sec / 60) + " min" : "about " + (sec / 3600).toFixed(1) + " h";
     let el = null, cur = null, samples = [], failResolve = null;
@@ -575,7 +576,7 @@
         const e = choices[i];
         const fallback = choices.slice(i + 1).some(here);
         if (noUpdate && !here(e) && fallback) continue;
-        const mb = e.mb || Math.round(e.size / 1048576);
+        const mb = e.mb || Math.round(e.size / 1e6);
         const what = (g.android ? "Android" : "Linux") + " image";
         try {
           await fetchPackFile({ url: e.url, name: e.name, size: e.size, mb, rawSize: e.rawSize }, g, status, setState, true,
@@ -1134,7 +1135,6 @@
   }
   function biosKernelArgs() {
     const c = biosCfg(), w = [];
-    if (c.mitigationsOff) w.push("mitigations=off");
     if (c.verboseBoot) w.push("loglevel=7");
     if (c.kernelExtra) w.push(...kernelWords(c.kernelExtra).keep);
     return w.filter(Boolean).join(" ") || undefined;
