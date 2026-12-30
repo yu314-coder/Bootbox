@@ -1015,6 +1015,10 @@
   // The same command gives Android its internet: the guest kernel has no policy routing, so Android never
   // installs a default route (every host was "unreachable"), and the clock still shows the snapshot's
   // capture time, which makes every HTTPS certificate look invalid. Route + today's time fix both.
+  // It also ends two background tasks that made the first app starts take about twice the processor time:
+  // Android compiles its apps ten minutes after boot (jobs 801 and 800), and the saved state is about that
+  // old, so the compile began a minute into every start; and the image's own clock helper, which looks for a
+  // new time every five seconds and has nothing left to do once the time and the route are set here.
   function androidDeveloperOptions() {
     let tries = 0, done = false;
     const attempt = async () => {
@@ -1026,8 +1030,8 @@
       // one retry per attempt, whichever way it ends (closed, refused, or no answer at all: a connection
       // opened while Android is still resuming from its snapshot is never answered)
       const again = () => { if (ended) return; ended = true; try { s && s.close(); } catch (e) {} if (!done) setTimeout(attempt, 8000); };
-      s = window.BootboxAdb.open(NET_BASE + "/adb", { cols: 200, rows: 24,
-        onStatus: (t) => { if (/^connected/.test(t)) { connected = true; setTimeout(() => { try { s && s.write("ip route add default via 192.168.127.1 dev eth0 2>/dev/null; date @" + Math.floor(Date.now() / 1000) + " >/dev/null; settings put global development_settings_enabled 1 && echo bbdev-ok; exit\n"); } catch (e) {} }, 500); } },
+      s = window.BootboxAdb.open(NET_BASE + "/adb", { cols: 1000, rows: 24,
+        onStatus: (t) => { if (/^connected/.test(t)) { connected = true; setTimeout(() => { try { s && s.write("ip route add default via 192.168.127.1 dev eth0 2>/dev/null; date @" + Math.floor(Date.now() / 1000) + " >/dev/null; for j in 801 800; do cmd jobscheduler cancel android $j; done >/dev/null 2>&1; stop bootbox-clock; settings put global development_settings_enabled 1 && echo bbdev-ok; exit\n"); } catch (e) {} }, 500); } },
         onData: (u8) => { out += dec.decode(u8); if (!done && /bbdev-ok\r?\n/.test(out.replace(/echo bbdev-ok/g, ""))) { done = true; console.log("[dev] Android developer options enabled (try " + tries + ")"); } },
         onExit: () => again(),
       });

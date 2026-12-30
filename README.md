@@ -150,6 +150,11 @@ how the cache is kept small.
   Compiled code, the interpreter and the engine itself have their barriers back. Loops also write the guest's
   registers to memory only where something can read them, which pays for the barriers: sysbench, Python, 7-Zip,
   CPU-Z and Android app starts are level with the build before (Mac).
+- **Android's first apps open with about half the processor work:** Android compiles its apps in the background ten
+  minutes after a boot. The saved state Android resumes from is about that old, so the compile began a minute into
+  every start, while the first apps were opening. The app now cancels it, and ends a clock helper in the image that
+  has nothing left to do once the time is set. Opening Settings, Clock and Files after a fresh start: 163-195 s of
+  processor time instead of 303-392 s, each app in 20-33 s instead of 28-67 s (Mac under load).
 - **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
   stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time
