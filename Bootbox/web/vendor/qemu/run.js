@@ -462,6 +462,9 @@
       // regtier=N (build 36 engine): regions as a second tier - a hot block compiles alone first, and only
       // one the dispatcher then enters N more times gets a region built around it (regions can be shared too).
       if (t.regtier) tune += "regtier=" + (t.regtier | 0) + "\n";
+      // regionhot=0: do not compile the busiest blocks again in larger groups. Worth it in Linux; Android runs
+      // so much different code that it kept recompiling (an app start took over three times the processor time).
+      if (t.regionhot !== undefined) tune += "regionhot=" + (t.regionhot | 0) + "\nregsamp=" + (t.regionhot | 0) + "\n";
       // lddeopt=1 (build 37 engine): a guest memory access that misses the fast address lookup hands the
       // rest of its block to the interpreter instead of calling the slow helper from compiled code, so the
       // fast path needs no resume bookkeeping (a guest memory read: ~37 -> ~26 host instructions under WebKit).

@@ -142,6 +142,14 @@ how the cache is kept small.
   together every time. A small call test takes about 20% less time than in build 19 (Mac) and no longer varies
   from run to run as much. The shortcut for the last page read, added in build 19, is gone again: programs that
   read from changing places, such as a sort, are a little faster without it. CPU-Z does not change.
+- **Memory order between cores is now correct in every 64-bit system:** a program expects other cores to see its
+  writes in order (x86), or in order at its barriers (Android's ARM code). The translator did not do this, and the
+  build tool's optimizer had removed every memory barrier from the engine, so an ARM device could show them out of
+  order. In a test with four cores and 1.6 million lock operations per round, Linux lost 4 to 683 updates and
+  Android 11 to 95; now none are lost, and no read is out of order.
+  Compiled code, the interpreter and the engine itself have their barriers back. Loops also write the guest's
+  registers to memory only where something can read them, which pays for the barriers: sysbench, Python, 7-Zip,
+  CPU-Z and Android app starts are level with the build before (Mac).
 - **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
   stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time

@@ -83,7 +83,7 @@
       // Build 37: the Linux guests' protections for WebKit's pool of executable memory (one module for all
       // vCPUs, forced full collections, regions as a second tier). Five CoreMark runs with a Settings launch
       // between each: pool 174 MB -> 112-125 MB, CoreMark 2530-2640 -> 3090-3310.
-      tune: { max: 45000, lazywasm: 1, tsc: 1, share: 1, gcmem: 300, regtier: 20000 }, fastTci: true,
+      tune: { max: 45000, lazywasm: 1, tsc: 1, share: 1, gcmem: 300, regtier: 20000, regionhot: 0 }, fastTci: true,
       pack: { key: "android", v: 16, api: [2, 2] } },
     // (The ARM64 guest — vendor/qemu-aarch64/, its own engine — is no longer offered: the systems are
     // Linux Desktop, Linux Terminal, Android, and the Windows images through the ISO/disk path.)

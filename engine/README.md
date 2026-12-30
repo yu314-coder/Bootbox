@@ -50,6 +50,11 @@ The Bootbox changes are mostly in `tcg/wasm32.c`, `tcg/wasm32/tcg-target.c.inc` 
   fork/exec loop -36%, Python start -23%, pipes -21%, xterm start -14%, find -9%; CPU-Z unchanged; checksum +
   multiprocessing stress identical; Android and WebKit boots fine. Idea from Henge (TLB entries surviving
   macOS's frequent flushes). `tlbstats=1` logs CR3 writes / TLB fills per second to the console
+- 1.3 (23), `tso=7` (default; bits: 1 stores of a constant, 2 stores, 4 loads): accesses that are not relative to
+  the stack pointer get an `atomic.fence`, as x86's memory order asks, and the guest's own barriers are no longer
+  dropped from compiled code. `gcsink=1` (default): in a loop of direct jumps, registers held in locals are stored
+  only where the CPU state must be exact. Binaryen's `precompute` pass (emsdk 4.0.10) deletes every `atomic.fence`,
+  so `smp_mb()` and its relatives emit a marker that `fencepatch.py` turns into the fence after the link
 - Correctness rigs for these (all identical to native QEMU and to Docker x86): `fpcheck`, `simdtest`
   (every inlined op, all shuffle immediates, all rounding modes), `reptest` (overlaps, DF=1, addr32, the
   register state at a page fault mid-copy)
@@ -71,6 +76,9 @@ docker cp $id:/qemu/build/qemu-system-x86_64      Bootbox/web/vendor/qemu-aload/
 cp Bootbox/web/vendor/qemu-aload/out.js Bootbox/web/vendor/qemu-desktop/out.js
 docker rm $id
 ```
+
+Then run `engine/fencepatch.py` on the `.wasm` (without it the engine traps at the first memory barrier) and
+`engine/gcpatch.py` on `out.js`.
 
 For day-to-day work, keep the build tree from that stage in a long-lived container, copy changed
 source files in, and run `emmake make qemu-system-x86_64` there; an incremental build takes minutes,

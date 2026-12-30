@@ -75,9 +75,20 @@
  * Add one here, and similarly in smp_rmb() and smp_read_barrier_depends().
  */
 
+#ifdef EMSCRIPTEN
+/* The link step's optimizer deletes atomic.fence: this marker becomes one afterwards (engine/fencepatch.py) */
+static inline __attribute__((always_inline)) void bb_fence(void)
+{
+    __asm__ volatile("i32.const -19088744\n\ti32.const 0\n\ti32.atomic.store 0\n" : : : "memory");
+}
+#define smp_mb()                     bb_fence()
+#define smp_mb_release()             bb_fence()
+#define smp_mb_acquire()             bb_fence()
+#else
 #define smp_mb()                     ({ barrier(); __atomic_thread_fence(__ATOMIC_SEQ_CST); })
 #define smp_mb_release()             ({ barrier(); __atomic_thread_fence(__ATOMIC_RELEASE); })
 #define smp_mb_acquire()             ({ barrier(); __atomic_thread_fence(__ATOMIC_ACQUIRE); })
+#endif
 
 /* Most compilers currently treat consume and acquire the same, but really
  * no processors except Alpha need a barrier here.  Leave it in if

@@ -151,6 +151,10 @@ void helper_rep_bulk(CPUX86State *env, target_ulong dst, target_ulong src, uint3
     if (env->df != 1 || cnt == 0) {
         return;
     }
+    extern int bb_tso;
+    if (bb_tso & 3) {
+        smp_mb_release();   /* earlier stores first, as for a single store */
+    }
     /*
      * 32-bit addressing: the offset registers wrap at 4 GiB, and outside 64-bit code so does the
      * linear address. Never cross either, so dst/src stay contiguous for the whole call.

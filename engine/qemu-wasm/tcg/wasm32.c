@@ -1109,6 +1109,18 @@ static uint64_t tlb_load(CPUArchState *env, uint64_t taddr, MemOp mop, uint64_t*
     return 0;
 }
 
+/* /bootbox-tune tso=N: x86 guests expect other cores to see their accesses in order. Bits: 1 stores of a constant
+ * (a lock release), 2 every store that is not relative to the stack pointer, 4 the same for loads; any bit also
+ * makes compiled code run the guest's own barrier instructions. */
+int bb_tso = 7;
+#ifdef TARGET_X86_64
+#define BB_ST_ORDER() do { if (bb_tso & 3) { smp_mb_release(); } } while (0)
+#define BB_LD_ORDER() do { if (bb_tso & 4) { smp_mb_acquire(); } } while (0)
+#else
+#define BB_ST_ORDER() do { } while (0)
+#define BB_LD_ORDER() do { } while (0)
+#endif
+
 static uint64_t tci_qemu_ld(CPUArchState *env, uint64_t taddr,
                             MemOpIdx oi, const void *tb_ptr, uint64_t* ptr)
 {
@@ -1924,6 +1936,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
             taddr = regs[r1];
         do_ld_i32:
+            BB_LD_ORDER();
             regs[r0] = tci_qemu_ld(env, taddr, oi, tb_ptr, ptr);
             break;
 
@@ -1935,6 +1948,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
             taddr = regs[r1];
         do_ld_i64:
+            BB_LD_ORDER();
             tmp64 = tci_qemu_ld(env, taddr, oi, tb_ptr, ptr);
             if (TCG_TARGET_REG_BITS == 32) {
                 tci_write_reg64(regs, r1, r0, tmp64);
@@ -1951,6 +1965,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
             taddr = regs[r1];
         do_st_i32:
+            BB_ST_ORDER();
             tci_qemu_st(env, taddr, regs[r0], oi, tb_ptr, ptr);
             break;
 
@@ -1964,6 +1979,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             tmp64 = regs[r0];
             taddr = regs[r1];
         do_st_i64:
+            BB_ST_ORDER();
             tci_qemu_st(env, taddr, tmp64, oi, tb_ptr, ptr);
             break;
 
@@ -2552,21 +2568,25 @@ __attribute__((noinline)) uintptr_t tci_hot_loop(CPUArchState *env, uint32_t *st
         case INDEX_op_qemu_ld_a64_i32:
         case INDEX_op_qemu_ld_a64_i64:
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
+            BB_LD_ORDER();
             R[r0] = tci_qemu_ld(env, R[r1], oi, tb_ptr, ptr);
             break;
         case INDEX_op_qemu_ld_a32_i32:
         case INDEX_op_qemu_ld_a32_i64:
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
+            BB_LD_ORDER();
             R[r0] = tci_qemu_ld(env, (uint32_t)R[r1], oi, tb_ptr, ptr);
             break;
         case INDEX_op_qemu_st_a64_i32:
         case INDEX_op_qemu_st_a64_i64:
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
+            BB_ST_ORDER();
             tci_qemu_st(env, R[r1], R[r0], oi, tb_ptr, ptr);
             break;
         case INDEX_op_qemu_st_a32_i32:
         case INDEX_op_qemu_st_a32_i64:
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
+            BB_ST_ORDER();
             tci_qemu_st(env, (uint32_t)R[r1], R[r0], oi, tb_ptr, ptr);
             break;
         case INDEX_op_call:
@@ -2866,6 +2886,14 @@ void bootbox_tune_init(void)
             } else if (!strcmp(key, "gcache")) {
                 extern int bb_gcache;
                 bb_gcache = v < 0 || v > 2 ? 1 : v;
+            } else if (!strcmp(key, "tso")) {
+                bb_tso = v;
+            } else if (!strcmp(key, "gcsink")) {
+                extern int bb_gc_sink;
+                bb_gc_sink = v;
+            } else if (!strcmp(key, "resumetest")) {
+                extern int bb_no_resume_test;
+                bb_no_resume_test = v == 0;
             } else if (!strcmp(key, "onelink")) {
                 extern int bb_one_link;
                 bb_one_link = v != 0;

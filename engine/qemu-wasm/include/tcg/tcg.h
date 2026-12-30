@@ -491,6 +491,7 @@ struct TCGContext {
     uint8_t tlb_dyn_max_bits;
     uint8_t insn_start_words;
     TCGBar guest_mo;
+    int bb_mo_hint;     /* next guest access: 1 stack, 2 store of a constant (tcg_gen_req_mo) */
 
     TCGRegSet reserved_regs;
     intptr_t current_frame_offset;

@@ -6284,6 +6284,11 @@ static void wasm_write_header_d(uint8_t *p, uint32_t this_tb)
         p += chain_len;
     }
     memcpy(p, mod_header_d_loc_b, sizeof(mod_header_d_loc_b));
+    if (bb_no_resume_test && !tb_resumes) {
+        /* always entered at its first block: i32.const 1 instead of the test of the block pointer */
+        p += sizeof(mod_header_d_loc_b) - 5;
+        p[0] = 0x41; p[1] = 1; p[2] = 0x01;
+    }
 }
 
 static void write_wasm_type_section_size(TCGContext *s, void *header_a_ptr, uint32_t added) {
@@ -6362,6 +6367,7 @@ struct bb_region_member {
     uint32_t helper_base, patch_base, npatch;
     bool fp;                     /* has float/SIMD locals */
     uint32_t gc_base, ngc;       /* its register loads and stores (gcache) */
+    bool sunk;                   /* the registers it writes stay in the locals (gcsink) */
 };
 static __thread struct {
     int n;
@@ -6589,6 +6595,43 @@ static int bb_region_member_idx(uint32_t t)
  */
 uint32_t bb_gc_stats[4] __attribute__((used)) = { 0x47434348 };  /* [1] regions with it, [2] locals, [3] loads replaced */
 __thread int bb_region_ngc;  /* locals in the region just built */
+__thread uint8_t bb_gc_flush[GC_MAX];   /* gcsink: the locals to store where env must be exact */
+__thread int bb_gc_nflush;
+static uint32_t bb_region_sink_size(void)
+{
+    return 7 + 9 * bb_gc_nflush;
+}
+
+/* does env have to be exact at site e of the (sunk) member i? */
+static bool bb_region_sink_at(const struct bb_region_member *m, const struct bb_gcent *e)
+{
+    if (e->kind == 5) {
+        return true;
+    }
+    if (e->kind != 6) {
+        return false;
+    }
+    struct bb_rpatch *r = &bbr.patch[m->patch_base + e->idx + 256 * e->reg];
+    int j = bb_region_member_idx(r->which >= 2 ? r->target : m->target[r->which & 1]);
+    return j >= 0 && (r->stale || !bbr.m[j].sunk);
+}
+
+static uint8_t *bb_out_uleb5(uint8_t *p, uint32_t v);
+static uint8_t *bb_region_sink_out(uint8_t *p, const uint32_t *off)
+{
+    *p++ = 0x20; *p++ = 0x00; *p++ = 0x28; *p++ = 0; *p++ = ENV_OFF;
+    *p++ = 0x21; *p++ = TMP32_LOCAL_ENV_IDX;
+    for (int n = 0; n < bb_gc_nflush; n++) {
+        int l = bb_gc_flush[n];
+        uint32_t o = (off[l] & 0x7fffffff) - GC_BIAS;
+        *p++ = 0x20; *p++ = TMP32_LOCAL_ENV_IDX;
+        *p++ = 0x20; *p++ = GC_LOCAL_BASE + l;
+        *p++ = off[l] >> 31 ? 0x3e : 0x37; *p++ = 0;
+        *p++ = 0x80 | (o & 0x7f); *p++ = 0x80 | (o >> 7 & 0x7f); *p++ = o >> 14;
+    }
+    return p;
+}
+
 static int bb_region_gcache(uint32_t *off)
 {
     int8_t local[GC_MAX];
@@ -6596,6 +6639,10 @@ static int bb_region_gcache(uint32_t *off)
     uint32_t reach[BB_REGION_MAX] = { 0 }, cyc = 0;
     int ncyc = 0, nfp = 0;
 
+    bb_gc_nflush = 0;
+    for (int i = 0; i < bbr.n; i++) {
+        bbr.m[i].sunk = false;
+    }
     if (bbr.gc_bad) {
         return 0;
     }
@@ -6648,6 +6695,46 @@ static int bb_region_gcache(uint32_t *off)
     if (!n) {
         return 0;
     }
+    bool sink = bb_gc_sink && bb_ld_deopt;
+    for (int i = 0; i < bbr.n && sink; i++) {
+        struct bb_region_member *m = &bbr.m[i];
+        for (uint32_t x = 0; cyc >> i & 1 && x < m->ngc; x++) {
+            struct bb_gcent *e = &bbr.gc[m->gc_base + x];
+            sink &= !(e->kind == 1 || e->kind == 2) || (e->st >= 2 && e->st <= 7);
+        }
+    }
+    if (sink) {
+        bool in[GC_MAX] = { false };
+        uint32_t sites = 0;
+        int n0 = n;
+        for (int i = 0; i < bbr.n; i++) {
+            struct bb_region_member *m = &bbr.m[i];
+            m->sunk = cyc >> i & 1;
+            for (uint32_t x = 0; m->sunk && x < m->ngc; x++) {
+                struct bb_gcent *e = &bbr.gc[m->gc_base + x];
+                sites += e->kind == 5 || e->kind == 6;
+                if ((e->kind == 1 || e->kind == 2) && !in[e->idx]) {
+                    in[e->idx] = true;
+                    if (local[e->idx] < 0) {
+                        local[e->idx] = n;
+                        off[n++] = bb_gc_off[e->idx];
+                    }
+                    bb_gc_flush[bb_gc_nflush++] = local[e->idx];
+                }
+            }
+        }
+        if (!bb_gc_nflush || sites * bb_region_sink_size() + bbr.arena_len > BB_REGION_ARENA) {
+            sink = false;
+            for (int i = 0; i < GC_MAX; i++) {
+                local[i] = local[i] >= n0 ? -1 : local[i];
+            }
+            n = n0;
+            bb_gc_nflush = 0;
+            for (int i = 0; i < bbr.n; i++) {
+                bbr.m[i].sunk = false;
+            }
+        }
+    }
     for (int i = 0; i < bbr.n; i++) {
         struct bb_region_member *m = &bbr.m[i];
         for (uint32_t x = 0; x < m->ngc; x++) {
@@ -6665,6 +6752,10 @@ static int bb_region_gcache(uint32_t *off)
                 p[0] = 0x1a; p[1] = 0x20; p[2] = l;
                 bb_gc_stats[3]++;
             } else {
+                if (m->sunk) {                      /* drop, drop instead of the store */
+                    memset(p - e->st, 0x01, e->st);
+                    p[-e->st] = p[1 - e->st] = 0x1a;
+                }
                 *p++ = 0x20; *p++ = e->reg;
                 if (e->kind == 2) {                 /* loads of 32-bit globals zero-extend */
                     *p++ = 0xa7; *p++ = 0xad;
@@ -6952,6 +7043,21 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
             *p++ = 0x0b;
             c += pl;
             cl -= pl;
+        }
+        if (bbr.m[i].sunk) {
+            /* the sites are in code order: copy up to each one that counts, then the stores */
+            const uint8_t *body = bbr.arena + bbr.m[i].body_off;
+            for (uint32_t x = 0; x < bbr.m[i].ngc; x++) {
+                struct bb_gcent *e = &bbr.gc[bbr.m[i].gc_base + x];
+                if (bb_region_sink_at(&bbr.m[i], e)) {
+                    uint32_t len = body + e->off - c;
+                    memcpy(p, c, len);
+                    p += len;
+                    c += len;
+                    cl -= len;
+                    p = bb_region_sink_out(p, gcoff);
+                }
+            }
         }
         memcpy(p, c, cl);
         p += cl;

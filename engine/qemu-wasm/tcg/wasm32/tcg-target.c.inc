@@ -583,8 +583,10 @@ static void tcg_wasm_out_op_loadstore(TCGContext *s, uint8_t instr, uint32_t a, 
     tcg_wasm_out_leb128_uint32_t(s, o);
 }
 
+static __thread uint32_t gc_store_at;    /* where the last i64.store or i64.store32 starts */
 static void tcg_wasm_out_op_i64_store(TCGContext *s, uint32_t a, uint32_t o)
 {
+    gc_store_at = cur_sub_buf_off_rel();
     tcg_wasm_out_op_loadstore(s, 0x37, a, o);
 }
 
@@ -605,6 +607,7 @@ static void tcg_wasm_out_op_i64_store16(TCGContext *s, uint32_t a, uint32_t o)
 
 static void tcg_wasm_out_op_i64_store32(TCGContext *s, uint32_t a, uint32_t o)
 {
+    gc_store_at = cur_sub_buf_off_rel();
     tcg_wasm_out_op_loadstore(s, 0x3e, a, o);
 }
 
@@ -727,10 +730,22 @@ int bb_one_link = 1;
 #define GC_PATCH_MAX 1024
 struct bb_gcent {
     uint32_t off;
+    uint8_t st;                      /* kind 1/2: length of the store instruction that ends at off */
     uint8_t idx, kind, len, reg;     /* kind 0: load (len bytes at off), 1: 64-bit store gap, 2: 32-bit,
                                       * 3: gap where the pass turns dirty, 4: the TB's can_do_io store
-                                      * (idx 1: not a plain clear) */
+                                      * (idx 1: not a plain clear), 5: env must be exact here (gcsink),
+                                      * 6: the same on the way of the jump in patch idx + 256 * reg */
 };
+/*
+ * gcsink (/bootbox-tune gcsink=0 turns it off): the members on a loop do not store the registers at all, only
+ * into the locals. Every place where something else may look at env - a jump out of the loop, an exit, a
+ * lookup that misses, a helper that reads registers - is recorded (kinds 5 and 6) and bb_region_build puts
+ * the stores there.
+ */
+int bb_gc_sink = 1;
+static __thread bool gc_unsunk;      /* a register was stored since the last kind 5 on every path to here */
+static __thread bool tb_resumes;     /* this TB can be entered in the middle, or jumps back inside itself */
+int bb_no_resume_test = 1;           /* /bootbox-tune resumetest=1: test for it in every TB */
 int bb_gcache = 1;                   /* 2: only the lookup table, not the registers */
 extern int bb_ld_deopt;              /* tcg/wasm32.c: /bootbox-tune lddeopt=1 */
 __thread bool bb_gc_region;          /* the TB being generated is for a region */
@@ -746,7 +761,8 @@ static __thread uint8_t gc_tlb[16][2];           /* mmu index, mask / table -> 1
 static void gc_scan(TCGContext *s)
 {
     gc_on = bb_gcache && bb_gc_region && wasm_reg_locals && bb_fast_hop;
-    gc_stale = gc_tstale = false;
+    gc_stale = gc_tstale = tb_resumes = false;
+    gc_unsunk = true;
     bb_gcent_n = 0;
     if (!gc_on) {
         return;
@@ -819,6 +835,24 @@ static struct bb_gcent *gc_new(int idx, int kind)
     return e;
 }
 
+/* something other than the locals reads the registers in env after this point. path: on a side path that
+ * leaves the code (what follows here is not reached from it) */
+static void gc_exact(bool path)
+{
+    if (gc_on && gc_unsunk) {
+        gc_new(0, 5)->len = 0;
+        gc_unsunk = path;
+    }
+}
+
+/* a load at env + offset that is not served from a local */
+static void gc_read(TCGReg base, intptr_t offset, int size)
+{
+    if (gc_on && base == TCG_AREG0 && gc_find(offset, size) != -1) {
+        gc_exact(false);
+    }
+}
+
 /* the registers in env may have changed behind the locals: the pass is dirty until the next reload */
 static void gc_dirty(TCGContext *s)
 {
@@ -842,6 +876,8 @@ static void gc_stored(TCGContext *s, intptr_t offset, int size, TCGReg val)
         gc_dirty(s);
     } else if (i >= 0) {
         struct bb_gcent *e = gc_new(i, size == 8 ? 1 : 2);
+        e->st = MIN(e->off - gc_store_at, 255);
+        gc_unsunk = true;
         e->reg = REG_LOCAL_BASE + tcg_target_reg_index[val];
         e->len = size == 8 ? 4 : 6;
         for (int n = 0; n < e->len; n++) {
@@ -1838,6 +1874,9 @@ static void tcg_wasm_out_ld(TCGContext *s, TCGType type, TCGReg val, TCGReg base
             return;
         }
     }
+    if (gc_on && (gc_stale || gc_find(offset, type == TCG_TYPE_I32 ? 4 : 8) == -2)) {
+        gc_read(base, offset, type == TCG_TYPE_I32 ? 4 : 8);
+    }
     switch (type) {
     case TCG_TYPE_I32:
         tcg_wasm_out_op_global_get_r_i32(s, base);
@@ -2627,6 +2666,7 @@ static void tcg_wasm_out_ctx_i32_load(TCGContext *s, int off)
 static void tcg_wasm_out_label_idx(TCGContext *s, int label)
 {
     int block_idx = wasm_alloc_block_idx(s);
+    gc_unsunk = true;
     wasm_add_label_context(s, label, block_idx);
 
     tcg_wasm_out_op_end(s); // end if of the previous block
@@ -2677,6 +2717,7 @@ static void tcg_wasm_out_op_br_to_label(TCGContext *s, TCGLabel *l, bool br_if)
         }
     }
     if (found) {
+        tb_resumes = true;
         tcg_wasm_out_op_br(s, toploop_depth); // br to the top of loop
     } else {
         tcg_wasm_out_op_br(s, toploop_depth - 1); // br to the end of the current block
@@ -2707,6 +2748,7 @@ static void tcg_wasm_out_brcond_i64(TCGContext *s, TCGCond cond, TCGReg arg1,
 
 static void tcg_wasm_out_exit_tb(TCGContext *s, uintptr_t arg)
 {
+    gc_exact(true);
     tcg_wasm_out_ctx_i32_store_const(s, TB_PTR_OFF, 0);
     tcg_wasm_out_op_i32_const(s, (int32_t)arg);
     tcg_wasm_out_op_return(s);
@@ -2775,8 +2817,13 @@ static void tcg_wasm_out_chain(TCGContext *s)
 }
 
 /* the jump itself (the operands are filled in by bb_region_build) */
-static void tcg_wasm_out_region_jump(TCGContext *s, struct bb_rhop *h)
+static void tcg_wasm_out_region_jump(TCGContext *s, struct bb_rhop *h, int patch)
 {
+    if (gc_on && gc_unsunk) {
+        struct bb_gcent *e = gc_new(patch & 0xff, 6);
+        e->reg = patch >> 8;
+        e->len = 0;
+    }
     if (bb_fast_hop) {
         /* the hook comes before goto_tb/goto_ptr store the successor. A fast entry needs no do_init
          * (it is 0 already) and a jump to itself neither: bb_region_build blanks those stores */
@@ -2839,10 +2886,10 @@ static void tcg_wasm_out_region_hook(TCGContext *s, int which)
         r->off8 = cur_sub_buf_off_rel();
         tcg_wasm_out8(s, 0x41); tcg_wasm_out8(s, 0x00); tcg_wasm_out8(s, 0x01);
         tcg_wasm_out_op_if_noret(s);
-        tcg_wasm_out_region_jump(s, &r->hop[1]);
+        tcg_wasm_out_region_jump(s, &r->hop[1], r - bb_rpatch);
         tcg_wasm_out_op_end(s);
     }
-    tcg_wasm_out_region_jump(s, &r->hop[0]);
+    tcg_wasm_out_region_jump(s, &r->hop[0], r - bb_rpatch);
     tcg_wasm_out_op_end(s);
     env_cached = false;
 }
@@ -2860,6 +2907,7 @@ static void tcg_wasm_out_goto_ptr(TCGContext *s, TCGReg arg)
             }
         }
     }
+    gc_exact(true);
     if (!gc_stale && !gc_tstale) {
         tcg_wasm_out_op_global_get_r(s, arg);
         tcg_wasm_out_op_i32_wrap_i64(s);
@@ -2905,6 +2953,7 @@ static void tcg_wasm_out_goto_tb(TCGContext *s, int which)
     if (bb_fast_hop) {
         tcg_wasm_out_region_hook(s, which);
     }
+    gc_exact(false);
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
     tcg_wasm_out_op_i32_const(s, 0);
     tcg_wasm_out_op_i32_ne(s);
@@ -4588,6 +4637,9 @@ static void tcg_wasm_out_call(TCGContext *s, const tcg_insn_unit *func,
     if (tcg_wasm_out_div_inline(s, info)) {
         return;
     }
+    if (!(info->flags & TCG_CALL_NO_READ_GLOBALS)) {
+        gc_exact(false);
+    }
     bool xc = wxc_on();
     if (xc) {
         wxc_call_args();
@@ -4653,6 +4705,7 @@ static void tcg_wasm_out_call(TCGContext *s, const tcg_insn_unit *func,
     }
 
     int target_block_idx = wasm_block_current_idx(s) + 1;
+    tb_resumes = true;
     tcg_wasm_out_op_i64_const(s, target_block_idx);
     tcg_wasm_out_op_global_set(s, BLOCK_PTR_IDX);   /* resume point */
     tcg_wasm_out_op_end(s); // close if of this block (rewind skips this)
@@ -4690,6 +4743,7 @@ __thread const void *bb_ldst_op_ptr;    /* the TCI op of the qemu_ld/st or call 
 static void tcg_wasm_out_ld_deopt(TCGContext *s)
 {
     uint32_t m = regs_written;
+    gc_exact(true);
     tcg_wasm_out_ctx_i32_load(s, REGS_PTR_OFF);
     tcg_wasm_out_op_local_set(s, TMP32_LOCAL_0_IDX);
     for (int r = 0; r < TCG_TARGET_NB_REGS; r++) {
@@ -4968,6 +5022,7 @@ static void tcg_wasm_out_qemu_ld(TCGContext *s, const TCGArg *args, bool is_64)
     tcg_wasm_out_op_end(s);
 
     int target_block_idx = wasm_block_current_idx(s) + 1;
+    tb_resumes = true;
     tcg_wasm_out_op_i64_const(s, target_block_idx);
     tcg_wasm_out_op_global_set(s, BLOCK_PTR_IDX);   /* resume point */
 
@@ -5104,6 +5159,7 @@ static void tcg_wasm_out_qemu_st(TCGContext *s, const TCGArg *args, bool is_64)
     tcg_wasm_out_op_end(s);
 
     int target_block_idx = wasm_block_current_idx(s) + 1;
+    tb_resumes = true;
     tcg_wasm_out_op_i64_const(s, target_block_idx);
     tcg_wasm_out_op_global_set(s, BLOCK_PTR_IDX);   /* resume point */
 
@@ -5723,36 +5779,42 @@ static void tcg_out_ld8s(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val,
                        intptr_t offset)
 {
     tcg_tci_out_ldst(s, opc, val, base, offset);
+    gc_read(base, offset, 1);
     tcg_wasm_out_ld8s(s, type, val, base, offset);
 }
 static void tcg_out_ld8u(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val, TCGReg base,
                        intptr_t offset)
 {
     tcg_tci_out_ldst(s, opc, val, base, offset);
+    gc_read(base, offset, 1);
     tcg_wasm_out_ld8u(s, type, val, base, offset);
 }
 static void tcg_out_ld16s(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val, TCGReg base,
                        intptr_t offset)
 {
     tcg_tci_out_ldst(s, opc, val, base, offset);
+    gc_read(base, offset, 2);
     tcg_wasm_out_ld16s(s, type, val, base, offset);
 }
 static void tcg_out_ld16u(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val, TCGReg base,
                        intptr_t offset)
 {
     tcg_tci_out_ldst(s, opc, val, base, offset);
+    gc_read(base, offset, 2);
     tcg_wasm_out_ld16u(s, type, val, base, offset);
 }
 static void tcg_out_ld32s(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val, TCGReg base,
                        intptr_t offset)
 {
     tcg_tci_out_ldst(s, opc, val, base, offset);
+    gc_read(base, offset, 4);
     tcg_wasm_out_ld32s(s, type, val, base, offset);
 }
 static void tcg_out_ld32u(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val, TCGReg base,
                        intptr_t offset)
 {
     tcg_tci_out_ldst(s, opc, val, base, offset);
+    gc_read(base, offset, 4);
     tcg_wasm_out_ld32u(s, type, val, base, offset);
 }
 static void tcg_out_st(TCGContext *s, TCGType type, TCGReg val, TCGReg base,
@@ -6533,12 +6595,17 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
         tcg_out_extrl_i64_i32(s, args[0], args[1]);
         break;
     case INDEX_op_mb:
-        /* The compiled code has never ordered guest accesses (nop below); with tcifuse the interpreter
-         * does the same and only keeps the guest's own barriers (MFENCE, LOCK: store-load). */
-        if (!(bb_tci_fuse & 1) || (args[0] & TCG_MO_ST_LD)) {
+        /* The interpreter orders its stores itself (tci_qemu_st) and only runs the guest's own barriers. */
+        if (!(bb_tci_fuse & 1) || (args[0] & BB_BAR_GUEST)) {
             tcg_tci_out_op_v(s, opc);
         }
-        tcg_wasm_out8(s, 0x01); // nop
+        if (bb_tso && (args[0] & (BB_BAR_GUEST | BB_BAR_ACCESS))) {
+            tcg_wasm_out8(s, 0xfe); // atomic.fence
+            tcg_wasm_out8(s, 0x03);
+            tcg_wasm_out8(s, 0x00);
+        } else {
+            tcg_wasm_out8(s, 0x01); // nop
+        }
         break;
     case INDEX_op_extract_i32:
         tcg_out_extract_i32(s, opc, args[0], args[1], args[2], args[3]);

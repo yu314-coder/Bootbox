@@ -126,7 +126,10 @@ static void tcg_gen_req_mo(TCGBar type)
     type &= tcg_ctx->guest_mo;
     type &= ~TCG_TARGET_DEFAULT_MO;
     if (type) {
-        tcg_gen_mb(type | TCG_BAR_SC);
+        int hint = tcg_ctx->bb_mo_hint, st = type & TCG_MO_ST_ST;
+        int want = hint == 1 ? 0 : hint == 2 && st ? bb_tso & 3 : st ? bb_tso & 2 : bb_tso & 4;
+
+        tcg_gen_op1(INDEX_op_mb, type | TCG_BAR_SC | (want ? BB_BAR_ACCESS : 0));
     }
 }
 

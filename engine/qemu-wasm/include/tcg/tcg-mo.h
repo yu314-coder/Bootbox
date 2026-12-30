@@ -45,4 +45,10 @@ typedef enum {
     TCG_BAR_SC    = 0x30,  /* No ops cross barrier; OR of the above */
 } TCGBar;
 
+/* Marks in the argument of INDEX_op_mb (wasm backend): a barrier instruction of the guest, and the order the
+ * guest CPU gives to an ordinary access that another core can see. A mark-less mb emits nothing. */
+#define BB_BAR_GUEST  0x40
+#define BB_BAR_ACCESS 0x80
+extern int bb_tso;
+
 #endif /* TCG_MO_H */

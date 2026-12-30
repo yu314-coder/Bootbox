@@ -2337,6 +2337,7 @@ static TCGv gen_lea_modrm_1(DisasContext *s, AddressParts a, bool is_vsib)
 {
     TCGv ea = NULL;
 
+    tcg_ctx->bb_mo_hint = a.base == R_ESP;
     if (a.index >= 0 && !is_vsib) {
         if (a.scale == 0) {
             ea = cpu_regs[a.index];
@@ -2791,7 +2792,9 @@ static void gen_push_v(DisasContext *s, TCGv val)
         gen_lea_v_seg(s, a_ot, s->A0, R_SS, -1);
     }
 
+    tcg_ctx->bb_mo_hint = 1;
     gen_op_st_v(s, d_ot, val, s->A0);
+    tcg_ctx->bb_mo_hint = 0;
     gen_op_mov_reg_v(s, a_ot, R_ESP, new_esp);
 }
 
@@ -2801,7 +2804,9 @@ static MemOp gen_pop_T0(DisasContext *s)
     MemOp d_ot = mo_pushpop(s, s->dflag);
 
     gen_lea_v_seg(s, mo_stacksize(s), cpu_regs[R_ESP], R_SS, -1);
+    tcg_ctx->bb_mo_hint = 1;
     gen_op_ld_v(s, d_ot, s->T0, s->A0);
+    tcg_ctx->bb_mo_hint = 0;
 
     return d_ot;
 }
@@ -3333,6 +3338,7 @@ static bool disas_insn(DisasContext *s, CPUState *cpu)
     target_ulong orig_pc_save = s->pc_save;
 
     s->pc = s->base.pc_next;
+    tcg_ctx->bb_mo_hint = 0;
     s->override = -1;
 #ifdef TARGET_X86_64
     s->rex_r = 0;
@@ -4329,6 +4335,7 @@ static __attribute__((noinline)) bool disas_insn_part4(DisasContext *s, CPUState
         val = insn_get(env, s, ot);
         tcg_gen_movi_tl(s->T0, val);
         if (mod != 3) {
+            tcg_ctx->bb_mo_hint = 2;    /* how a lock is released */
             gen_op_st_v(s, ot, s->T0, s->A0);
         } else {
             gen_op_mov_reg_v(s, ot, (modrm & 7) | REX_B(s), s->T0);
