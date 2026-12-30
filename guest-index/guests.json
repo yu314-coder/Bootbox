@@ -3,6 +3,53 @@
  "guests": {
   "linux-desktop": [
    {
+    "v": 29,
+    "api": 1,
+    "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v29/qemu-desktop29-rootfs.data.gz",
+    "name": "qemu-desktop29-rootfs-1249599488.data.gz",
+    "size": 427290597,
+    "mb": 407,
+    "rawSize": 1249599488,
+    "files": [
+     {
+      "filename": "/pack/bios-256k.bin",
+      "start": 0,
+      "end": 262144
+     },
+     {
+      "filename": "/pack/bzImage",
+      "start": 262144,
+      "end": 4612096
+     },
+     {
+      "filename": "/pack/efi-virtio.rom",
+      "start": 4612096,
+      "end": 4772864
+     },
+     {
+      "filename": "/pack/kvmvapic.bin",
+      "start": 4772864,
+      "end": 4782080
+     },
+     {
+      "filename": "/pack/linuxboot_dma.bin",
+      "start": 4782080,
+      "end": 4783616
+     },
+     {
+      "filename": "/pack/rootfs.bin",
+      "start": 4783616,
+      "end": 1249560064
+     },
+     {
+      "filename": "/pack/vgabios-stdvga.bin",
+      "start": 1249560064,
+      "end": 1249599488
+     }
+    ],
+    "notes": "Faster guest kernel: programs start and files open with 30-40% fewer instructions"
+   },
+   {
     "v": 28,
     "api": 1,
     "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v28/qemu-desktop28-rootfs.data.gz",

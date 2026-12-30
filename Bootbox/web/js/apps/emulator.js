@@ -56,7 +56,7 @@
       base: "vendor/qemu-desktop/", engineBase: "vendor/qemu-aload/", url: "", ram: 1536, gui: true,
       tune: { max: 40000, tsc: 1, lazywasm: 1, share: 1, gcmem: 300, regtier: 200000 }, fastTci: true, cpuModelId: "Bootbox x86-64 (emulated in WebAssembly)",
       gpu: true, directDisplay: true,   // same reason as x64pw
-      pack: { key: "linux-desktop", v: 28, api: [1, 1] } },
+      pack: { key: "linux-desktop", v: 29, api: [1, 1] } },
     // directDisplay (desktop v21 + build 24 engine): the guest's Xorg draws on a virtio GPU and the viewer reads
     // that screen straight from the engine's memory; pointer and keys go to a virtio tablet + keyboard through the
     // engine's input mailbox (bbdirect.js). No VNC server, no encoding, no network hop. Needs the GPU bridge (its
@@ -141,8 +141,10 @@
       // no longer takes a page fault per 4 KB every frame (glmark2 build:use-vbo=false 139 -> about 1800).
       // v28 (Dec 2026): the driver lets several small frames be ahead of the host (it stopped the guest each
       // time a frame went to the page) and makes 2 device accesses per frame instead of 4: glmark2 scenes +7..81%.
-      { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v28/qemu-desktop28-rootfs.data.gz",
-        name: "qemu-desktop28-rootfs-1249075136.data.gz", mb: 407, size: 426783119 },
+      // v29 (Dec 2026): guest kernel built for speed, without the debug checks and the workarounds for real-CPU
+      // side channels (no effect on an emulated CPU): 42% fewer instructions to start a program.
+      { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v29/qemu-desktop29-rootfs.data.gz",
+        name: "qemu-desktop29-rootfs-1249599488.data.gz", mb: 407, size: 427290597 },
     ] },
     // Android is a full AOSP x86_64 userspace on Bootbox's QEMU guest kernel.
     // The rootfs is download-on-demand; the x86_64 engine is shared with Linux.

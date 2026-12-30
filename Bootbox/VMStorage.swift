@@ -161,6 +161,8 @@ enum VMStorage {
         "qemu-desktop26-rootfs-1232902080.data",
         "qemu-desktop27-rootfs-1232902080.data.gz",
         "qemu-desktop27-rootfs-1232902080.data",
+        "qemu-desktop28-rootfs-1249075136.data.gz", // desktop v28 → v29 (faster guest kernel)
+        "qemu-desktop28-rootfs-1249075136.data",
         "qemu-android64-warm4-2038076444.data.gz",  // Android v4 → v5 (build 93)
         "qemu-android64-warm4-2038076444.data",
         "qemu-android64-warm5-2161126625.data.gz",  // Android v5 → v6 (build 95)

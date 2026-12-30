@@ -130,6 +130,11 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
+- **Programs start faster in Linux** (Linux Desktop image v29): the guest's kernel is built for speed, without its
+  internal debug checks and without the workarounds for side channels in real CPUs, which do nothing on an
+  emulated one; stack overflow checks and random stack offsets stay. Starting a program takes 42% fewer
+  instructions, touching new memory 43%, opening and reading a file 31%. Side by side on the Mac: 300 small programs
+  28% less time, the text editor 26%, a Python start with several modules 18%. CPU-Z and glmark2 do not change.
 - **Function calls keep their speed in Linux and on your own images:** the list of targets an indirect jump
   remembers can no longer be wiped by a jump that runs once, so a busy function and its callers are compiled
   together every time. A small call test takes about 20% less time than in build 19 (Mac) and no longer varies
