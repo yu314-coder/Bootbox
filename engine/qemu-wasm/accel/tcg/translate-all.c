@@ -751,6 +751,18 @@ void *bb_tb_code_ptr(uintptr_t tb)
     return (void *)((const TranslationBlock *)tb)->tc.ptr;
 }
 
+/* chkcut: what the interrupt test at the start of the TB at tc_ptr returns; 0: it has none */
+uintptr_t bb_tb_not_started(const void *tc_ptr);
+uintptr_t bb_tb_not_started(const void *tc_ptr)
+{
+    const TranslationBlock *tb = tcg_tb_lookup((uintptr_t)tc_ptr);
+
+    if (!tb || tb->tc.ptr != tc_ptr || (tb->cflags & (CF_NOIRQ | CF_USE_ICOUNT))) {
+        return 0;
+    }
+    return (uintptr_t)tb | TB_EXIT_REQUESTED;
+}
+
 uint8_t *bb_region_compile(CPUState *cpu, const void *tc_ptr, int kmax,
                            uint32_t *len, uint32_t **helpers, uint32_t *nh)
 {

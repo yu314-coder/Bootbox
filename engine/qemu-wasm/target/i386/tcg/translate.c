@@ -3136,18 +3136,20 @@ static inline void gen_stq_env_A0(DisasContext *s, int offset)
 }
 
 /*
- * Bootbox: on a CPU with AVX, aligned 16-byte SSE accesses are single-copy atomic (QEMU models
- * Intel's guarantee with MO_ATOM_IFALIGN). The wasm host has no 16-byte atomics, so each such
- * access takes a striped spinlock (host/include/generic/host/atomic128-cas.h). /bootbox-tune
- * sseatom=0 drops back to two atomic 8-byte halves (the non-AVX rule) - faster, but then a
- * 16-byte load done with vmovdqa (e.g. GCC libatomic's AVX path) can tear against another
- * core's cmpxchg16b.
+ * Bootbox: on a CPU with AVX, aligned 16-byte accesses are single-copy atomic (QEMU models Intel's
+ * guarantee with MO_ATOM_IFALIGN). The wasm host has no 16-byte atomics, so each such access takes a
+ * striped spinlock (host/include/generic/host/atomic128-cas.h), which costs a third of the multi-core
+ * speed of SSE code. Code that needs the guarantee has to test for AVX first and then uses the AVX
+ * forms (vmovdqa in GCC's libatomic, vmovaps from LLVM), so only VEX-encoded accesses keep it; the old
+ * SSE forms are two atomic 8-byte halves, as on a CPU without AVX. /bootbox-tune sseatom=0: halves for
+ * all, 2: the guarantee for all.
  */
 extern int bb_sse_atom16;   /* tcg/wasm32.c */
 static inline MemOp sse_atom16(DisasContext *s)
 {
     bootbox_tune_init();
-    return (s->cpuid_ext_features & CPUID_EXT_AVX) && bb_sse_atom16
+    return (s->cpuid_ext_features & CPUID_EXT_AVX) &&
+           (bb_sse_atom16 > 1 || (bb_sse_atom16 && (s->prefix & PREFIX_VEX)))
            ? MO_ATOM_IFALIGN : MO_ATOM_IFALIGN_PAIR;
 }
 

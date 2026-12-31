@@ -112,8 +112,11 @@ static void gen_tb_end(const TranslationBlock *tb, uint32_t cflags,
     }
 }
 
+__thread bool bb_self_dest;     /* the TB being translated may jump to its own start (chkcut, tcg/tcg.c) */
+
 bool translator_use_goto_tb(DisasContextBase *db, vaddr dest)
 {
+    bb_self_dest |= dest == db->pc_first;
     /* Suppress goto_tb if requested. */
     if (tb_cflags(db->tb) & CF_NO_GOTO_TB) {
         return false;
@@ -143,6 +146,7 @@ void translator_loop(CPUState *cpu, TranslationBlock *tb, int *max_insns,
     db->host_addr[0] = host_pc;
     db->host_addr[1] = NULL;
 
+    bb_self_dest = false;
     ops->init_disas_context(db, cpu);
     tcg_debug_assert(db->is_jmp == DISAS_NEXT);  /* no early exit */
 

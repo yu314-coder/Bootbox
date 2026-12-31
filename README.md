@@ -166,6 +166,13 @@ how the cache is kept small.
   the background, and the service itself starts again if it stops. All 64-bit systems and own images; tested on the
   Mac by cutting, freezing and withdrawing the link. The guest's disk had the same weakness: a read that got no answer
   in the background left programs hanging after the return; it is now repeated until it succeeds.
+- **More speed on several cores with the default CPU settings:** with AVX on, the emulated CPU promises that aligned
+  16-byte accesses are indivisible, and the engine took a lock for each one, also for the plain SSE instructions in
+  nearly every program. Only the AVX forms, which are what programs relying on the promise use, still take it.
+  Compiled groups of blocks also test for interrupts once per loop instead of once per block. CPU-Z with 4 cores and
+  the default features, median of two sets of side-by-side runs: 44.9 instead of 35.1 and 42.9 instead of 31.7; one
+  core unchanged (Mac).
+  Sorting and function calls take 5-10% less time.
 - **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
   stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time

@@ -2807,7 +2807,7 @@ static inline uintptr_t tci_exec(CPUArchState *env)
 int bb_div_inline = 1;   /* /bootbox-tune divinl=0: div/idiv always through the helper (target/i386/tcg/translate.c) */
 int bb_hammock;   /* /bootbox-tune hammock=1: short forward jcc kept inside the TB (target/i386/tcg/translate.c) */
 int bb_hm_max = 16, bb_hm_mod = 1, bb_hm_sel = 0, bb_hm_cpl = 0;   /* hmmax, hmmod/hmsel (pc filter), hmcpl (3 = user only) */
-int bb_sse_atom16 = 1;   /* /bootbox-tune sseatom=0: AVX guests' 16-byte SSE accesses as two 8-byte halves (target/i386/tcg/translate.c) */
+int bb_sse_atom16 = 1;   /* /bootbox-tune sseatom=N: which 16-byte accesses of AVX guests are atomic as a whole (target/i386/tcg/translate.c) */
 int bb_repbulk = 1;   /* /bootbox-tune repbulk=0: REP MOVS/STOS one iteration per TB again (helper_rep_bulk) */
 
 void bootbox_tune_init(void)
@@ -2894,6 +2894,9 @@ void bootbox_tune_init(void)
             } else if (!strcmp(key, "resumetest")) {
                 extern int bb_no_resume_test;
                 bb_no_resume_test = v == 0;
+            } else if (!strcmp(key, "chkcut")) {
+                extern int bb_chk_cut;
+                bb_chk_cut = v != 0;
             } else if (!strcmp(key, "onelink")) {
                 extern int bb_one_link;
                 bb_one_link = v != 0;
@@ -2919,7 +2922,7 @@ void bootbox_tune_init(void)
             } else if (!strcmp(key, "gvecool")) {
                 wasm_gvec_ool_enabled = v != 0;
             } else if (!strcmp(key, "sseatom")) {
-                bb_sse_atom16 = v != 0;
+                bb_sse_atom16 = v;
             } else if (!strcmp(key, "gflush") && v >= 0 && v <= 4) {
                 bb_gflush = v;   /* CR3 writes keep global TLB entries (1) and kernel jump-cache entries (2) */
             } else if (!strcmp(key, "two64")) {
@@ -3039,6 +3042,9 @@ static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct in
     return nf;
 }
 
+extern int bb_chk_cut;    /* tcg-target.c.inc */
+uintptr_t bb_tb_not_started(const void *tc_ptr);     /* accel/tcg/translate-all.c */
+
 uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
                                             const void *v_tb_ptr)
 {
@@ -3046,8 +3052,16 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
     ctx.env = env;
     ctx.tb_ptr = (uint32_t*)v_tb_ptr;
     ctx.do_init = 1;
-    while (true) {
+    for (bool first = true; ; first = false) {
         trysleep();
+        if (!first && bb_chk_cut && ctx.do_init && (int32_t)qatomic_read_plain(&env_cpu(env)->neg.icount_decr.u32) < 0) {
+            /* chkcut: the TB may lack its own test. Leave before it, exactly as that test would (do_init
+             * 0: it is under way, resuming after a helper) */
+            uintptr_t r = bb_tb_not_started(ctx.tb_ptr);
+            if (r) {
+                return r;
+            }
+        }
         if (bb_stats) {
             bb_st_disp++;
             if ((exec_cnt & 1023) == 0) {

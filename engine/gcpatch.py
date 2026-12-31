@@ -31,7 +31,7 @@ PERIOD = 1000    # 3 s: single-core CPU-Z loses about a fifth; 10 s: Android als
 
 for p in sys.argv[1:]:
     s = open(p).read()
-    if '__bbGcNudge' in s:
+    if 'function __bbGcNudge' in s:      # the engine's own code calls it as well
         print('already patched', p); continue
     def rep(old, new):
         global s

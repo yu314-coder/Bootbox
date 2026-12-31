@@ -6791,6 +6791,69 @@ static void bb_region_hop(uint8_t *b, const struct bb_rhop *h, int i, int j, int
     b[h->br + 1] = depth >> 7;
 }
 
+/* chkcut: blank the interrupt test of the members that no way around a loop comes back to. Leaving out
+ * the targets of a depth-first walk's back edges cuts every loop, wherever the region is entered. */
+uint32_t bb_chk_stats[3] __attribute__((used)) = { 0x4b484342 };  /* [1] members seen, [2] tests blanked */
+static uint32_t bb_region_back(int i, const uint32_t *succ, uint32_t *open, uint32_t *done)
+{
+    uint32_t keep = succ[i] & (*open |= 1u << i);
+    for (int j = 0; j < bbr.n; j++) {
+        if (succ[i] >> j & 1 && !((*open | *done) >> j & 1)) {
+            keep |= bb_region_back(j, succ, open, done);
+        }
+    }
+    *open &= ~(1u << i);
+    *done |= 1u << i;
+    return keep;
+}
+static void bb_region_chkcut(void)
+{
+    uint32_t succ[BB_REGION_MAX] = { 0 }, keep = 0, open = 0, done = 0;
+
+    if (bbr.gc_bad) {
+        return;
+    }
+    for (int i = 0; i < bbr.n; i++) {
+        struct bb_region_member *m = &bbr.m[i];
+        for (uint32_t x = 0; x < m->npatch + 2; x++) {
+            struct bb_rpatch *r = x < 2 ? NULL : &bbr.patch[m->patch_base + x - 2];
+            if (r && (r->kind != BB_RPATCH_GOTO || r->which < 2)) {
+                continue;
+            }
+            int j = bb_region_member_idx(r ? r->target : m->target[x]);
+            succ[i] |= j >= 0 ? 1u << j : 0;
+        }
+        int seen = 0;
+        for (uint32_t x = 0; x < m->ngc; x++) {
+            struct bb_gcent *e = &bbr.gc[m->gc_base + x];
+            if (e->kind == 7) {
+                seen++;
+                keep |= e->idx & 1 ? succ[i] : 0;
+                keep |= e->idx & 2 ? 1u << i : 0;
+            }
+        }
+        if (seen != 2) {                            /* not the usual start: nothing is known about it */
+            keep |= succ[i] | 1u << i;
+        }
+    }
+    for (int i = 0; i < bbr.n; i++) {
+        if (!(done >> i & 1)) {
+            keep |= bb_region_back(i, succ, &open, &done);
+        }
+    }
+    for (int i = 0; i < bbr.n; i++) {
+        struct bb_region_member *m = &bbr.m[i];
+        for (uint32_t x = 0; !(keep >> i & 1) && x < m->ngc; x++) {
+            struct bb_gcent *e = &bbr.gc[m->gc_base + x];
+            if (e->kind == 7) {
+                memset(bbr.arena + m->body_off + e->off, 0x01, e->len);
+            }
+        }
+        bb_chk_stats[1]++;
+        bb_chk_stats[2] += !(keep >> i & 1);
+    }
+}
+
 int bb_region_members = 1;   /* /bootbox-tune regmem=0: only the head of a region can be entered */
 __thread uint32_t bb_region_link;   /* address of the `broken` word of the region being built, 0: none */
 uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
@@ -6802,6 +6865,7 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
     uint32_t gcoff[GC_MAX];
     /* locals from GC_LOCAL_BASE: the registers, `dirty`, `broken` */
     int ngc = bb_region_gcache(gcoff);
+    bb_region_chkcut();
     bool cached = ngc != 0;
     bb_region_ngc = cached;
     for (int i = 0; i < k && cached; i++) {

@@ -734,8 +734,22 @@ struct bb_gcent {
     uint8_t idx, kind, len, reg;     /* kind 0: load (len bytes at off), 1: 64-bit store gap, 2: 32-bit,
                                       * 3: gap where the pass turns dirty, 4: the TB's can_do_io store
                                       * (idx 1: not a plain clear), 5: env must be exact here (gcsink),
-                                      * 6: the same on the way of the jump in patch idx + 256 * reg */
+                                      * 6: the same on the way of the jump in patch idx + 256 * reg,
+                                      * 7: a part of the interrupt test at the TB's start (chkcut; idx 1:
+                                      * a helper of this TB has side effects, 2: it may jump to itself) */
 };
+/*
+ * chkcut (/bootbox-tune chkcut=0 turns it off): each TB starts with a test for a pending interrupt (6-7 host
+ * instructions). Inside a region one test per way around a loop is enough: bb_region_build blanks it in the
+ * members no loop comes back to. Kept behind a TB whose helpers have side effects: one may have invalidated
+ * the next TB (self-modifying code), and that test is what leaves the region then.
+ */
+int bb_chk_cut = 1;
+extern __thread bool bb_self_dest;   /* accel/tcg/translator.c */
+static __thread uint8_t gc_chk;      /* idx of the kind 7 entries of this TB */
+static __thread uint8_t gc_chk_at;   /* 0: the load is still to come, 1: the branch is, 2: both are out */
+#define BB_ICOUNT_OFF ((intptr_t)offsetof(CPUNegativeOffsetState, icount_decr.u32) - \
+                       (intptr_t)sizeof(CPUNegativeOffsetState))
 /*
  * gcsink (/bootbox-tune gcsink=0 turns it off): the members on a loop do not store the registers at all, only
  * into the locals. Every place where something else may look at env - a jump out of the loop, an exit, a
@@ -784,7 +798,7 @@ static void gc_scan(TCGContext *s)
         }
     }
     /* a jump back inside the TB could reach a load from behind a helper: stale from the start then */
-    bool seen[256] = { false }, back = false, call = false, side = false;
+    bool seen[256] = { false }, back = false, call = false, side = false, inval = false;
     TCGOp *op;
     QTAILQ_FOREACH(op, &s->ops, link) {
         TCGOpcode c = op->opc;
@@ -799,8 +813,12 @@ static void gc_scan(TCGContext *s)
         } else if (c == INDEX_op_call) {
             call |= bb_gcache == 1 && !(tcg_call_flags(op) & (TCG_CALL_NO_WRITE_GLOBALS | TCG_CALL_NO_READ_GLOBALS));
             side |= !(tcg_call_flags(op) & TCG_CALL_NO_SIDE_EFFECTS);
+            /* one that may not even read the registers cannot touch guest memory either */
+            inval |= !(tcg_call_flags(op) & (TCG_CALL_NO_SIDE_EFFECTS | TCG_CALL_NO_READ_GLOBALS));
         }
     }
+    gc_chk = (inval || !bb_ld_deopt) | bb_self_dest << 1;
+    gc_chk_at = bb_chk_cut ? 0 : 2;
     gc_stale = back && call;
     gc_tstale = back && side;
 }
@@ -2908,7 +2926,8 @@ static void tcg_wasm_out_goto_ptr(TCGContext *s, TCGReg arg)
         }
     }
     gc_exact(true);
-    if (!gc_stale && !gc_tstale) {
+    /* chkcut: such a jump to the TB itself takes the way over the chain, which has a budget */
+    if (!gc_stale && !gc_tstale && !(gc_on && bb_chk_cut)) {
         tcg_wasm_out_op_global_get_r(s, arg);
         tcg_wasm_out_op_i32_wrap_i64(s);
         tcg_wasm_out_ctx_i32_load(s, TB_PTR_OFF);
@@ -5807,6 +5826,15 @@ static void tcg_out_ld32s(TCGContext *s, TCGOpcode opc, TCGType type, TCGReg val
                        intptr_t offset)
 {
     tcg_tci_out_ldst(s, opc, val, base, offset);
+    if (gc_on && !gc_chk_at && base == TCG_AREG0 && offset == BB_ICOUNT_OFF) {
+        struct bb_gcent *e = gc_new(gc_chk, 7);
+        env_cached = false;
+        tcg_wasm_out_ld32s(s, type, val, base, offset);
+        env_cached = false;
+        e->len = cur_sub_buf_off_rel() - e->off;
+        gc_chk_at = 1;
+        return;
+    }
     gc_read(base, offset, 4);
     tcg_wasm_out_ld32s(s, type, val, base, offset);
 }
@@ -6051,6 +6079,13 @@ static void tcg_out_brcond_i32(TCGContext *s, TCGOpcode opc, TCGCond cond, TCGRe
     }
     tcg_tci_out_op_rrrc(s, sop, TCG_REG_TMP, arg1, arg2, cond);
     tcg_tci_out_op_rl(s, opc, TCG_REG_TMP, l);
+    if (gc_on && gc_chk_at == 1) {
+        struct bb_gcent *e = gc_new(gc_chk, 7);
+        tcg_wasm_out_brcond_i32(s, cond, arg1, arg2, l);
+        e->len = cur_sub_buf_off_rel() - e->off;
+        gc_chk_at = 2;
+        return;
+    }
     tcg_wasm_out_brcond_i32(s, cond, arg1, arg2, l);
 
 }
