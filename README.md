@@ -182,6 +182,9 @@ how the cache is kept small.
   exchanged packets of 1500 bytes, and each one costs the emulated kernel the same work whatever its size. They now
   carry up to 64 KB. Between the guest and the Mac it runs on: about 100 MB/s down instead of 16, and 54 up instead of
   15. Android and your own images keep 1500.
+- **Everything within reach on an iPhone held upright:** the running system's tools and keys take two full rows, the
+  picture shrinks to fit when a keyboard opens, the Linux desktop is sized from the real screen area, and UEFI Setup
+  shows all its tabs.
 - **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
   stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time
