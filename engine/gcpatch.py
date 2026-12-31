@@ -21,6 +21,8 @@ with a context that went to sleep (Atomics.wait) in the middle of its own collec
 then waited in JSC::Heap::waitForCollection for a helper, and the sleeper for that thread: the guest was
 frozen (seen within minutes of Android use, once a second). So sleeping threads wake up every 100 ms and let a
 pending collection go on (util/qemu-thread-posix.c); threads that only run guest code do so at clock reads.
+A thread that only sleeps reads no clock: it asks for its own collection at those wake-ups too. Without that
+its garbage stayed (1.8 MB/s) and, as one context had not collected, so did the code of all dropped blocks.
 Only with share=1 (vCPU threads return to the event loop): run.js loads out.js?nogc=1 without it, and on any
 safety-ladder step."""
 import sys

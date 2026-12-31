@@ -91,6 +91,10 @@ EM_JS(void, bb_gc_poll, (), {
             a = new Array(4000).fill(i);        /* large enough for the allocator's slow path */
         }
         globalThis.__bbGcPoll = a.length;
+        /* and collects its own garbage: a thread that only sleeps reads no clock (engine/gcpatch.py) */
+        if (typeof __bbGcNudge === 'function') {
+            __bbGcNudge(Date.now());
+        }
 });
 
 int __wrap_emscripten_futex_wait(volatile void *addr, uint32_t val, double ms)

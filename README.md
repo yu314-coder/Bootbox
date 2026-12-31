@@ -155,6 +155,11 @@ how the cache is kept small.
   every start, while the first apps were opening. The app now cancels it, and ends a clock helper in the image that
   has nothing left to do once the time is set. Opening Settings, Clock and Files after a fresh start: 163-195 s of
   processor time instead of 303-392 s, each app in 20-33 s instead of 28-67 s (Mac under load).
+- **Android no longer fills the memory and slows down over time:** one thread of the engine that only sleeps never
+  cleaned up after itself, so its garbage grew by 1.8 MB a second, and WebKit kept the machine code of every dropped
+  block. After 14 minutes of opening apps the page held 5.2 GB and 360 MB of code, and app starts had gone from
+  about 8 s to 14-19 s. Now, after 16 minutes: 2.7 GB, 55 MB, and app starts still take 7-10 s (Mac). Present since build 9; Linux
+  was not affected.
 - **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
   stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time
