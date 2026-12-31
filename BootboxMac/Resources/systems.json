@@ -1,0 +1,93 @@
+{
+ "base": "https://github.com/yu314-coder/Bootbox/releases/download/mac-systems-v1/",
+ "source": "https://github.com/yu314-coder/Bootbox/releases/tag/mac-systems-v1",
+ "systems": {
+  "linux-arm64": {
+   "version": 1,
+   "onDisk": 1442443500,
+   "disk": "disk.img",
+   "capacity": 68719476736,
+   "files": [
+    {
+     "name": "Image",
+     "asset": "linux-arm64-Image.gz",
+     "sha256": "eb7bcb956c012ba3d83db8e072d6618f572aaaca83a0ab9b898210702cad43c3",
+     "size": 10388648,
+     "gzip": true
+    },
+    {
+     "name": "initrd",
+     "asset": "linux-arm64-initrd",
+     "sha256": "f21f2f080e50ceb87c0d9b756bd6cf96117227706223bcba189a3ac58c0f4fdd",
+     "size": 6549740,
+     "gzip": false
+    },
+    {
+     "name": "disk.img",
+     "asset": "linux-arm64-disk.img.gz",
+     "sha256": "0f176b21c9214581c0e705685f6e55394eba15c253ac6fb1607d9a5ebfb9ce8c",
+     "size": 450099142,
+     "gzip": true
+    }
+   ]
+  },
+  "linux-x86_64": {
+   "version": 1,
+   "onDisk": 1534783724,
+   "disk": "disk.img",
+   "capacity": 68719476736,
+   "files": [
+    {
+     "name": "Image",
+     "asset": "linux-x86_64-Image.gz",
+     "sha256": "eb7bcb956c012ba3d83db8e072d6618f572aaaca83a0ab9b898210702cad43c3",
+     "size": 10388648,
+     "gzip": true
+    },
+    {
+     "name": "initrd",
+     "asset": "linux-x86_64-initrd",
+     "sha256": "f21f2f080e50ceb87c0d9b756bd6cf96117227706223bcba189a3ac58c0f4fdd",
+     "size": 6549740,
+     "gzip": false
+    },
+    {
+     "name": "disk.img",
+     "asset": "linux-x86_64-disk.img.gz",
+     "sha256": "b1e5803af7e75093f022e4993e29c16cf3f7e6632d556fc57b53677ae3a05200",
+     "size": 472010925,
+     "gzip": true
+    }
+   ]
+  },
+  "android-arm64": {
+   "version": 1,
+   "onDisk": 550429918,
+   "disk": "userdata.img",
+   "capacity": 60129542144,
+   "files": [
+    {
+     "name": "Image",
+     "asset": "android-arm64-Image.gz",
+     "sha256": "74dc273134018e911c2aa48953aa616659408324efd8fb04d95c26e5236d5ba1",
+     "size": 13410624,
+     "gzip": true
+    },
+    {
+     "name": "initrd",
+     "asset": "android-arm64-initrd",
+     "sha256": "3173fc7fc881fec23c5dffdb4f2ead7769159f338a588dfda1d81f09d3b3ae01",
+     "size": 1852126,
+     "gzip": false
+    },
+    {
+     "name": "rootfs.img",
+     "asset": "android-arm64-rootfs.img",
+     "sha256": "80342c4ca5ab2952428e679b820ac77c6bb6463db2123480a58d7b0a5f31e589",
+     "size": 509648896,
+     "gzip": false
+    }
+   ]
+  }
+ }
+}

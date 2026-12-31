@@ -1,0 +1,11 @@
+<!-- What the launcher shows on a new home screen (it asks a system app that answers PLAY_AUTO_INSTALL). -->
+<workspace>
+    <appicon container="hotseat" rank="0" x="0" y="0" packageName="com.bootbox.web" className="com.bootbox.web.Web" />
+    <appicon container="hotseat" rank="1" x="1" y="0" packageName="com.android.documentsui" className="com.android.documentsui.LauncherActivity" />
+    <appicon container="hotseat" rank="2" x="2" y="0" packageName="com.android.contacts" className="com.android.contacts.activities.PeopleActivity" />
+    <appicon container="hotseat" rank="3" x="3" y="0" packageName="com.android.calendar" className="com.android.calendar.AllInOneActivity" />
+    <appicon container="hotseat" rank="4" x="4" y="0" packageName="com.android.settings" className="com.android.settings.Settings" />
+    <appicon screen="0" x="0" y="-1" packageName="com.android.gallery3d" className="com.android.gallery3d.app.GalleryActivity" />
+    <appicon screen="0" x="1" y="-1" packageName="com.android.deskclock" className="com.android.deskclock.DeskClock" />
+    <appicon screen="0" x="2" y="-1" packageName="com.bootbox.calculator" className="com.bootbox.calculator.Calculator" />
+</workspace>

@@ -15,19 +15,23 @@ enum Guest: String, CaseIterable, Identifiable {
     }
     var icon: String { self == .android ? "🤖" : "🖥️" }
     var detail: String {
-        self == .linuxX86 ? "x86-64 programs, translated by Apple's Rosetta" : "runs on this Mac's own processor"
+        switch self {
+        case .linuxARM: return "runs on this Mac's own processor"
+        case .linuxX86: return "x86-64 programs, translated by Apple's Rosetta"
+        case .android: return "Android 12, rooted, installs any ARM64 app; no Google Play"
+        }
     }
     /// Disk images in the order the guest sees them; the first may be read-only.
     var disks: [(file: String, readOnly: Bool)] {
-        self == .android ? [("rootfs.img", true), ("userdata.img", false)] : [("disk.img", false)]
+        self == .android ? [("rootfs.img", true), ("userdata.img", false), (Machine.changes, false)] : [("disk.img", false)]
     }
     func commandLine(display: CGSize) -> String {
         switch self {
         case .linuxARM, .linuxX86:
-            return "root=/dev/vda rootfstype=ext4 modules=ext4,virtio_blk,virtio_pci rw console=tty0 console=hvc0 quiet"
+            return "root=/dev/vda rootfstype=ext4 modules=ext4,virtio_blk,virtio_pci rw console=tty0 console=hvc0 quiet bootbox.tz=\(TimeZone.current.identifier)"
         case .android:
             return "console=hvc0 loglevel=4 audit=0 random.trust_cpu=on rdinit=/init "
-                + "bootbox.width=\(Int(display.width)) bootbox.height=\(Int(display.height)) bootbox.dpi=200"
+                + "bootbox.width=\(Int(display.width)) bootbox.height=\(Int(display.height)) bootbox.dpi=200 bootbox.tz=\(TimeZone.current.identifier)"
         }
     }
 }
@@ -37,31 +41,92 @@ enum Guest: String, CaseIterable, Identifiable {
 final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
     enum State: Equatable { case missing, ready, starting, running, stopped, failed(String) }
 
-    @Published private(set) var state: State = .missing
+    @Published private(set) var state: State = .missing {
+        didSet {
+            #if DEBUG
+            if state != oldValue { FileHandle.standardError.write(Data("STATE \(Date()) \(state)\n".utf8)) }
+            #endif
+        }
+    }
     @Published private(set) var vm: VZVirtualMachine?
     let control = AndroidControl()
 
     @Published var guest: Guest = .linuxARM { didSet { refresh() } }
-    private let base: URL
+    /// The folder that holds the systems and the shared folder.
+    @Published private(set) var base: URL
+    private static let standard = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("Bootbox", isDirectory: true)
+    private var opened: URL?   // a folder of the user's choice, open for as long as it is in use
+    var usesOwnFolder: Bool { base != Self.standard }
     var folder: URL { base.appendingPathComponent(guest.rawValue, isDirectory: true) }
     var kernel: URL { folder.appendingPathComponent("Image") }
     var initrd: URL { folder.appendingPathComponent("initrd") }
     var shared: URL { base.appendingPathComponent("Shared") }
 
+    /// Android's system is never written to; what root changes in it is kept in this file, made when it is missing.
+    nonisolated static let changes = "changes.img"
+
     static var cores: Int { max(1, min(ProcessInfo.processInfo.activeProcessorCount, VZVirtualMachineConfiguration.maximumAllowedCPUCount)) }
-    /// Half of the Mac's memory, between 2 and 8 GB.
-    static var memory: UInt64 { min(max(ProcessInfo.processInfo.physicalMemory / 2, 2 << 30), 8 << 30) }
+    /// Half of the Mac's memory, between 4 and 8 GB.
+    static var memory: UInt64 { min(max(ProcessInfo.processInfo.physicalMemory / 2, 4 << 30), 8 << 30) }
 
     override init() {
-        var base = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
-            .appendingPathComponent("Bootbox", isDirectory: true)
+        var base = Self.standard
+        if let mark = UserDefaults.standard.data(forKey: "folder") {
+            var stale = false
+            if let u = try? URL(resolvingBookmarkData: mark, options: .withSecurityScope, relativeTo: nil, bookmarkDataIsStale: &stale), u.startAccessingSecurityScopedResource() {
+                base = u; opened = u
+                if stale, let m = try? u.bookmarkData(options: .withSecurityScope) { UserDefaults.standard.set(m, forKey: "folder") }
+            }
+        }
         #if DEBUG
-        if let p = ProcessInfo.processInfo.environment["BOOTBOX_DIR"] { base = URL(fileURLWithPath: p, isDirectory: true) }
+        if let p = ProcessInfo.processInfo.environment["BOOTBOX_DIR"], !p.isEmpty { base = URL(fileURLWithPath: p, isDirectory: true) }
         #endif
         self.base = base
         super.init()
         try? FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
         refresh()
+    }
+
+    /// Keeps the systems in another folder, for example on an external disk; nil goes back to the app's own.
+    /// Systems that are already installed stay where they are and are found again with their folder.
+    func use(folder u: URL?) {
+        guard vm == nil else { return }
+        do {
+            if let u {
+                let scoped = u.startAccessingSecurityScopedResource()
+                do { UserDefaults.standard.set(try u.bookmarkData(options: .withSecurityScope), forKey: "folder") }
+                catch { if scoped { u.stopAccessingSecurityScopedResource() }; throw error }
+                opened?.stopAccessingSecurityScopedResource(); opened = scoped ? u : nil; base = u
+            } else {
+                UserDefaults.standard.removeObject(forKey: "folder")
+                opened?.stopAccessingSecurityScopedResource(); opened = nil; base = Self.standard
+            }
+            try FileManager.default.createDirectory(at: shared, withIntermediateDirectories: true)
+            refresh()
+        } catch { state = .failed(error.localizedDescription) }
+    }
+
+    /// Removes a system and everything kept in it. The shared folder stays.
+    func delete(_ g: Guest) {
+        guard vm == nil else { return }
+        do { try FileManager.default.removeItem(at: base.appendingPathComponent(g.rawValue)); refresh() } catch { state = .failed(error.localizedDescription) }
+    }
+
+    /// Puts Android's system files back as they were installed; apps and data stay.
+    func undoSystemChanges() {
+        guard vm == nil else { return }
+        try? FileManager.default.removeItem(at: base.appendingPathComponent(Guest.android.rawValue).appendingPathComponent(Self.changes))
+    }
+    var hasSystemChanges: Bool {
+        FileManager.default.fileExists(atPath: base.appendingPathComponent(Guest.android.rawValue).appendingPathComponent(Self.changes).path)
+    }
+
+    /// The space a system takes on the disk.
+    func space(_ g: Guest) -> Int64 {
+        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey]
+        let files = (try? FileManager.default.contentsOfDirectory(at: base.appendingPathComponent(g.rawValue), includingPropertiesForKeys: Array(keys))) ?? []
+        return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: keys))?.totalFileAllocatedSize ?? 0) }
     }
 
     func refresh() {
@@ -70,7 +135,7 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
     }
 
     func installed(_ g: Guest) -> Bool {
-        (["Image", "initrd"] + g.disks.map(\.file)).allSatisfy {
+        (["Image", "initrd"] + g.disks.map(\.file).filter { $0 != Self.changes }).allSatisfy {
             FileManager.default.fileExists(atPath: base.appendingPathComponent(g.rawValue).appendingPathComponent($0).path)
         }
     }
@@ -90,6 +155,11 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
         boot.commandLine = guest.commandLine(display: display)
         c.bootLoader = boot
 
+        let changes = folder.appendingPathComponent(Self.changes)
+        if guest == .android, !FileManager.default.fileExists(atPath: changes.path) {
+            FileManager.default.createFile(atPath: changes.path, contents: nil)
+            let h = try FileHandle(forWritingTo: changes); try h.truncate(atOffset: 3 << 30); try h.close()
+        }
         c.storageDevices = try guest.disks.map {
             VZVirtioBlockDeviceConfiguration(attachment: try VZDiskImageStorageDeviceAttachment(
                 url: folder.appendingPathComponent($0.file), readOnly: $0.readOnly, cachingMode: .cached, synchronizationMode: .fsync))
@@ -132,17 +202,29 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
         }
         #endif
         c.serialPorts = [console]
-        if guest == .android {
-            let port = VZVirtioConsoleDeviceSerialPortConfiguration()
-            port.attachment = control.attachment()
-            c.serialPorts.append(port)
-        }
+        let port = VZVirtioConsoleDeviceSerialPortConfiguration()   // the app's own line into the system
+        port.attachment = control.attachment()
+        c.serialPorts.append(port)
         try c.validate()
         return c
     }
 
     func start(display: CGSize) {
-        guard vm == nil else { return }
+        guard vm == nil, state != .starting else { return }
+        if guest == .linuxX86 {
+            switch VZLinuxRosettaDirectoryShare.availability {
+            case .installed: break
+            case .notInstalled:
+                state = .starting
+                VZLinuxRosettaDirectoryShare.installRosetta { e in
+                    Task { @MainActor in
+                        if let e { self.state = .failed("This system needs Rosetta: \(e.localizedDescription)") } else { self.state = .ready; self.start(display: display) }
+                    }
+                }
+                return
+            default: state = .failed("Rosetta, which this system needs, is not available on this Mac."); return
+            }
+        }
         do {
             let m = VZVirtualMachine(configuration: try configuration(display: display))
             m.delegate = self
@@ -155,12 +237,16 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
                 case .failure(let e): self.vm = nil; self.state = .failed(e.localizedDescription)
                 }
             }
-        } catch { state = .failed(error.localizedDescription) }
+        } catch {
+            let e = error as NSError
+            state = .failed(e.domain == VZErrorDomain && e.code == VZError.invalidDiskImage.rawValue || "\(e)".contains("storage device attachment")
+                ? "The system's disk cannot be opened. It may still be in use by another Bootbox." : error.localizedDescription)
+        }
     }
 
     /// Asks the system to shut down.
     func requestStop() {
-        if guest == .android { control.run("reboot -p") } else { try? vm?.requestStop() }
+        control.run(guest == .android ? "reboot -p" : "poweroff")
     }
     /// Turns Android's display by quarter turns (1 = to the left).
     func rotate(_ quarter: Int) {

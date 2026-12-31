@@ -94,7 +94,7 @@ struct ExtendedControls: View {
             .padding(12)
         }
         .frame(width: 680, height: 460)
-        .fileImporter(isPresented: $picking, allowedContentTypes: [UTType(filenameExtension: "apk") ?? .data]) {
+        .fileImporter(isPresented: $picking, allowedContentTypes: AndroidControl.packageTypes.map { UTType(filenameExtension: $0) ?? .data }) {
             if case .success(let u) = $0 { control.install(u, shared: machine.shared) }
         }
         .onAppear(perform: load)
@@ -104,8 +104,8 @@ struct ExtendedControls: View {
         switch page {
         case .apps:
             HStack {
-                Button("Install an APK…") { picking = true }
-                Text("or drop it on Android's screen").foregroundStyle(.secondary)
+                Button("Install an App Package…") { picking = true }
+                Text(".apk, .apks or .xapk, or drop it on Android's screen").foregroundStyle(.secondary)
                 Spacer()
                 Button("Refresh") { loadApps() }
             }
@@ -156,6 +156,7 @@ struct ExtendedControls: View {
                 TextField("Command", text: $command).onSubmit(runCommand).font(.system(.body, design: .monospaced))
                 Button("Run", action: runCommand).disabled(command.isEmpty)
             }
+            Text("Commands run as root. Apps in Android get root with su.").font(.callout).foregroundStyle(.secondary)
             ScrollView { Text(output).font(.system(.callout, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
         }
     }

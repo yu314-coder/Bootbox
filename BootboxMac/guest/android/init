@@ -3,24 +3,60 @@
 /bin/busybox --install -s /bin
 mount -t proc proc /proc; mount -t sysfs sysfs /sys; mount -t devtmpfs devtmpfs /dev
 chmod 0666 /dev/binder /dev/hwbinder /dev/vndbinder /dev/uinput 2>/dev/null
+chown 1041:1005 /dev/snd/* 2>/dev/null; chmod 0660 /dev/snd/* 2>/dev/null
 arg() { sed -n "s/.*$1=\([0-9]*\).*/\1/p" /proc/cmdline; }
 W=$(arg bootbox.width); H=$(arg bootbox.height); D=$(arg bootbox.dpi)
 ip link set lo up; ip link set eth0 up
-printf '#!/bin/sh\n[ "$1" = bound ] || exit 0\nip addr add $ip/${mask:-24} dev $interface\n[ -n "$router" ] && ip route add default via ${router%%%% *}\nexit 0\n' > /bin/dhcp.sh; chmod +x /bin/dhcp.sh
+printf '#!/bin/sh\n[ "$1" = bound ] || exit 0\nip addr add $ip/${mask:-24} dev $interface\n[ -n "$router" ] && ip route add default via ${router%%%% *}\necho "$dns" > /dns\nexit 0\n' > /bin/dhcp.sh; chmod +x /bin/dhcp.sh
 udhcpc -i eth0 -n -q -t 4 -T 2 -s /bin/dhcp.sh >/dev/null 2>&1
 mkdir -p /lower /upper /newroot
 mount -t squashfs -o ro /dev/vda /lower || { echo "bootbox: no rootfs"; exec sh; }
-mount -t tmpfs -o mode=0755 tmpfs /upper; mkdir -p /upper/u/vendor/bin /upper/w
+# A disk without a file system is new. The system itself is never written to: changes to it (by root) are kept on a disk of
+# their own, which the app can throw away.
+disk() {
+  if [ "$(dd if=$1 bs=1 skip=1080 count=2 2>/dev/null | od -An -tx1 | tr -d ' ')" = 53ef ]; then e2fsck -p $1; else mke2fs -q -t ext4 -L $2 -m 0 $1; fi
+}
+disk /dev/vdb data; disk /dev/vdc changes
+mount -t ext4 -o noatime /dev/vdc /upper || mount -t tmpfs -o mode=0755 tmpfs /upper
+mkdir -p /upper/u /upper/w
 mount -t overlay overlay -o lowerdir=/lower,upperdir=/upper/u,workdir=/upper/w /newroot
-cp /screen /newroot/vendor/bin/vncserver; chmod 0755 /newroot/vendor/bin/vncserver
-# The clock is the virtual machine's own. Android drops the default route when it takes the network over: put it back.
-G=$(ip route | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -1)
-printf '#!/system/bin/sh\nwhile :; do ip route | grep -q ^default || ip route add default via %s dev eth0 2>/dev/null; sleep 3; done\n' "$G" > /newroot/vendor/bin/bootbox-clock.sh
+N=/newroot
+cp /screen $N/vendor/bin/vncserver; cp /install.sh $N/system/bin/bootbox-install
+cp /su $N/system/bin/su; rm -f $N/system/xbin/su; ln -s /system/bin/su $N/system/xbin/su
+G=$(ip route | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -1); DNS=$(cut -d' ' -f1 /dns 2>/dev/null)
+# Android drops the default route when it takes the network over: a small service puts it back.
+cat > $N/system/bin/bootbox-route <<X
+#!/system/bin/sh
+while :; do ip route | grep -q ^default || ip route add default via $G dev eth0 2>/dev/null; sleep 3; done
+X
+cat > $N/vendor/etc/init/bootbox.rc <<X
+# compiled apps: this system has the 64-bit compiler only; adb is root like everything else here
+on early-init
+    setprop dalvik.vm.dex2oat64.enabled true
+    setprop service.adb.root 1
+on zygote-start
+    setprop persist.sys.timezone $(sed -n 's/.*bootbox.tz=\([^ ]*\).*/\1/p' /proc/cmdline)
+service bootbox-su /system/bin/su --daemon
+    class core
+    user root
+    group root
+service bootbox-route /system/bin/bootbox-route
+    user root
+    group root
+    disabled
+on property:sys.boot_completed=1
+    start bootbox-route
+# nobody sees the text console, and Android warns about it
+on property:init.svc.console=running
+    stop console
+X
+chmod 0755 $N/vendor/bin/vncserver $N/system/bin/bootbox-install $N/system/bin/su $N/system/bin/bootbox-route; chmod 0644 $N/vendor/etc/init/bootbox.rc
 mount -t ext4 -o noatime,nodiratime /dev/vdb /newroot/data || echo "bootbox: no userdata"
-mkdir -p /newroot/data/media/0/Shared && mount -t virtiofs shared /newroot/data/media/0/Shared
+mkdir -p /newroot/data/media/0/Shared; chown 1023:1023 /newroot/data/media /newroot/data/media/0; chmod 0770 /newroot/data/media /newroot/data/media/0
+mount -t virtiofs shared /newroot/data/media/0/Shared
 echo "bootbox: starting Android ($(uname -m), $(date))"
 for d in dev proc sys; do mount --move /$d /newroot/$d; done
 exec switch_root /newroot /init qemu=1 androidboot.hardware=redroid androidboot.use_memfd=true \
   androidboot.redroid_gpu_mode=guest androidboot.redroid_width=${W:-1280} androidboot.redroid_height=${H:-800} \
   androidboot.redroid_dpi=${D:-160} androidboot.redroid_fps=60 androidboot.use_redroid_stream=1 androidboot.use_redroid_vnc=1 \
-  androidboot.redroid_net_ndns=1 androidboot.redroid_net_dns1=8.8.8.8
+  androidboot.redroid_net_ndns=1 androidboot.redroid_net_dns1=${DNS:-1.1.1.1}

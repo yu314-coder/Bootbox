@@ -4,7 +4,7 @@ targets:
   BootboxMac:
     type: application
     platform: macOS
-    sources: [Sources, { path: ../Bootbox/Assets.xcassets }]
+    sources: [Sources, Resources]
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: euleryu.bootbox
@@ -19,4 +19,5 @@ targets:
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         GENERATE_INFOPLIST_FILE: YES
         INFOPLIST_KEY_LSApplicationCategoryType: public.app-category.developer-tools
-        INFOPLIST_KEY_NSHumanReadableCopyright: "2026 Yu Yao-Hsing"
+        INFOPLIST_KEY_ITSAppUsesNonExemptEncryption: NO
+        INFOPLIST_KEY_NSHumanReadableCopyright: "© 2026 Yu Yao-Hsing"

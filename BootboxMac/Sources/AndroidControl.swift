@@ -1,3 +1,4 @@
+import AppKit
 import Foundation
 import Virtualization
 
@@ -45,7 +46,9 @@ final class AndroidControl: ObservableObject {
             guard let self else { return }
             self.ready = true
             // The charge first: Android switches itself off when a battery appears that is empty.
-            self.run("setprop persist.sys.timezone \(TimeZone.current.identifier); dumpsys battery set ac 1; dumpsys battery set level 100; dumpsys battery set status 2; dumpsys battery set present 1")
+            self.run("dumpsys battery set ac 1; dumpsys battery set level 100; dumpsys battery set status 2; dumpsys battery set present 1")
+            // App packages from the web or the Files app may be installed without a detour through the settings.
+            self.run("for p in com.android.documentsui com.bootbox.web com.android.providers.downloads com.android.providers.downloads.ui; do appops set $p REQUEST_INSTALL_PACKAGES allow; done; [ \"$(settings get global bootbox_name)\" = 1 ] || { settings put global device_name Bootbox; settings put global bootbox_name 1; }")
         }
     }
 
@@ -61,17 +64,32 @@ final class AndroidControl: ObservableObject {
     /// Single quotes for the shell.
     static func quote(_ s: String) -> String { "'" + s.replacingOccurrences(of: "'", with: "'\\''") + "'" }
 
-    /// Copies an app package into Android and installs it.
+    static let packageTypes = ["apk", "apks", "xapk"]
+
+    /// Copies an app package, or a set of split ones, into Android and installs it.
     func install(_ url: URL, shared: URL) {
-        let name = "install-\(UUID().uuidString.prefix(8)).apk", copy = shared.appendingPathComponent(name)
+        let name = "install-\(UUID().uuidString.prefix(8)).\(url.pathExtension.lowercased())", copy = shared.appendingPathComponent(name)
         status = "Installing \(url.lastPathComponent)…"
         let open = url.startAccessingSecurityScopedResource()
         defer { if open { url.stopAccessingSecurityScopedResource() } }
         do { try FileManager.default.copyItem(at: url, to: copy) } catch { status = error.localizedDescription; return }
-        run("cp /data/media/0/Shared/\(name) /data/local/tmp/\(name) && pm install -r -g /data/local/tmp/\(name); r=$?; rm -f /data/local/tmp/\(name); (exit $r)") { [weak self] code, text in
+        run("bootbox-install /data/media/0/Shared/\(name)") { [weak self] code, text in
             try? FileManager.default.removeItem(at: copy)
-            self?.status = code == 0 ? "\(url.lastPathComponent) is installed." : "Not installed: \(text)"
+            self?.status = code == 0 ? "\(url.lastPathComponent) is installed." : "\(url.lastPathComponent) was not installed. \(Self.explain(text))"
         }
+    }
+
+    /// Android's reason for refusing a package, in words.
+    static func explain(_ t: String) -> String {
+        for (key, words) in [
+            ("NO_MATCHING_ABIS", "It has no ARM64 version. Apple silicon runs 64-bit ARM code only, not 32-bit ARM or Intel."),
+            ("OLDER_SDK", "It needs a newer Android than 12."),
+            ("UPDATE_INCOMPATIBLE", "The same app with another signature is installed. Uninstall that one first."),
+            ("VERSION_DOWNGRADE", "A newer version is installed. Uninstall that one first."),
+            ("MISSING_SPLIT", "It is one part of an app that comes in several. Use its .apks or .xapk file."),
+            ("NO_CERTIFICATES", "It is not signed."), ("NOT_APK", "It is not an app package."), ("PARSE_FAILED", "It is damaged or not an app package."),
+            ("INSUFFICIENT_STORAGE", "Android's storage is full.")] where t.contains(key) { return words }
+        return t
     }
 
     /// A picture of the screen, saved in the shared folder.
@@ -85,10 +103,25 @@ final class AndroidControl: ObservableObject {
     }
 }
 
+extension Machine {
+    /// App packages dropped on Android's screen.
+    @discardableResult func dropped(_ urls: [URL]) -> Bool {
+        let packages = urls.filter { AndroidControl.packageTypes.contains($0.pathExtension.lowercased()) }
+        packages.forEach { control.install($0, shared: shared) }
+        if packages.isEmpty { control.status = "Only app packages (.apk, .apks, .xapk) can be dropped here; other files go in the shared folder." }
+        return !packages.isEmpty
+    }
+}
+
 #if DEBUG
 extension Machine {
     /// BOOTBOX_SCRIPT: one action a line, run in order once Android is up - the same functions as the buttons.
     func runScript() {
+        if let t = ProcessInfo.processInfo.environment["BOOTBOX_QUIT"].flatMap(Double.init) {
+            Timer.scheduledTimer(withTimeInterval: t, repeats: false) { _ in
+                FileHandle.standardError.write(Data("QUIT \(Date())\n".utf8)); atexit { fputs("EXIT \(Date())\n", stderr) }; NSApp.terminate(nil)
+            }
+        }
         guard let path = ProcessInfo.processInfo.environment["BOOTBOX_SCRIPT"], let text = try? String(contentsOfFile: path, encoding: .utf8) else { return }
         func say(_ s: String) { FileHandle.standardError.write(Data((s + "\n").utf8)) }
         Task { @MainActor in
@@ -102,6 +135,7 @@ extension Machine {
                 case "key": control.key(Int(a) ?? 3)
                 case "shot": control.screenshot(shared: shared) { say("SHOT \($0?.lastPathComponent ?? "none")") }
                 case "install": control.install(URL(fileURLWithPath: a), shared: shared)
+                case "click", "drag", "scroll", "type", "drop": await act(p[0], a)
                 case "status": say("STATUS " + control.status)
                 default:
                     await withCheckedContinuation { c in control.run(String(line)) { say("[\($0)] \(line.prefix(60)) => \($1)"); c.resume() } }
@@ -110,5 +144,58 @@ extension Machine {
             say("SCRIPT-DONE")
         }
     }
+
+    /// Input as the Mac would send it: positions are points of the window from its top left corner.
+    private func act(_ what: String, _ a: String) async {
+        guard let w = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible }), let content = w.contentView else { return }
+        let n = a.split(separator: " ").compactMap { Double($0) }
+        func at(_ x: Double, _ y: Double) -> NSPoint { NSPoint(x: x, y: w.frame.height - y) }
+        func mouse(_ t: NSEvent.EventType, _ p: NSPoint) {
+            if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
+        }
+        func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
+        switch what {
+        case "click": mouse(.mouseMoved, at(n[0], n[1])); await pause(0.05); mouse(.leftMouseDown, at(n[0], n[1])); await pause(0.08); mouse(.leftMouseUp, at(n[0], n[1]))
+        case "drag":
+            mouse(.leftMouseDown, at(n[0], n[1]))
+            for i in 1...12 { await pause(0.015); let f = Double(i) / 12; mouse(.leftMouseDragged, at(n[0] + (n[2] - n[0]) * f, n[1] + (n[3] - n[1]) * f)) }
+            mouse(.leftMouseUp, at(n[2], n[3]))
+        case "scroll":
+            mouse(.mouseMoved, at(n[0], n[1]))
+            for _ in 0..<max(1, Int(abs(n[2]))) {
+                if let c = CGEvent(scrollWheelEvent2Source: nil, units: .line, wheelCount: 1, wheel1: n[2] < 0 ? -1 : 1, wheel2: 0, wheel3: 0), let e = NSEvent(cgEvent: c) { content.hitTest(at(n[0], n[1]))?.scrollWheel(with: e) }
+                await pause(0.03)
+            }
+        case "type":
+            let codes: [Character: UInt16] = ["a": 0, "s": 1, "d": 2, "f": 3, "h": 4, "g": 5, "z": 6, "x": 7, "c": 8, "v": 9, "b": 11, "q": 12, "w": 13, "e": 14, "r": 15, "y": 16, "t": 17, "1": 18, "2": 19, "3": 20, "4": 21, "6": 22, "5": 23, "=": 24, "9": 25, "7": 26, "8": 28, "0": 29, "o": 31, "u": 32, "i": 34, "p": 35, "l": 37, "j": 38, "k": 40, "/": 44, "n": 45, "m": 46, ".": 47, "_": 49, "\\": 36]
+            for c in a { for t in [NSEvent.EventType.keyDown, .keyUp] {
+                if let code = codes[c], let e = NSEvent.keyEvent(with: t, location: .zero, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, characters: String(c), charactersIgnoringModifiers: String(c), isARepeat: false, keyCode: code) { w.sendEvent(e) }
+                await pause(0.03)
+            } }
+        default:   // which view takes files dropped at the middle of Android's screen, and what it does with one
+            let board = NSPasteboard(name: NSPasteboard.Name("bootbox-test")); board.clearContents(); board.writeObjects([NSURL(fileURLWithPath: a)])
+            var v = content.hitTest(NSPoint(x: content.bounds.midX, y: content.bounds.midY)); while let x = v, !x.registeredDraggedTypes.contains(.fileURL) { v = x.superview }
+            let info = TestDrag(board, w), taken = v.map { $0.draggingEntered(info) == .copy && $0.prepareForDragOperation(info) && $0.performDragOperation(info) } ?? false
+            FileHandle.standardError.write(Data("DROP on \(v.map { "\(type(of: $0))" } ?? "nothing"): \(taken)\n".utf8))
+        }
+    }
+}
+/// A drag as the Finder would deliver it.
+private final class TestDrag: NSObject, NSDraggingInfo {
+    let draggingPasteboard: NSPasteboard, draggingDestinationWindow: NSWindow?
+    init(_ b: NSPasteboard, _ w: NSWindow) { draggingPasteboard = b; draggingDestinationWindow = w }
+    var draggingSourceOperationMask: NSDragOperation { .copy }
+    var draggingLocation: NSPoint { .zero }
+    var draggedImageLocation: NSPoint { .zero }
+    var draggedImage: NSImage? { nil }
+    var draggingSource: Any? { nil }
+    var draggingSequenceNumber: Int { 1 }
+    func slideDraggedImage(to screenPoint: NSPoint) {}
+    var draggingFormation: NSDraggingFormation = .default
+    var animatesToDestination = false
+    var numberOfValidItemsForDrop = 1
+    func enumerateDraggingItems(options: NSDraggingItemEnumerationOptions, for view: NSView?, classes: [AnyClass], searchOptions: [NSPasteboard.ReadingOptionKey: Any], using block: @escaping (NSDraggingItem, Int, UnsafeMutablePointer<ObjCBool>) -> Void) {}
+    var springLoadingHighlight: NSSpringLoadingHighlight { .none }
+    func resetSpringLoading() {}
 }
 #endif
