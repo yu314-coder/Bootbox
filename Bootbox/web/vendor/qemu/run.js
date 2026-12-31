@@ -234,7 +234,10 @@
       const a = self.Module.arguments;
       if (a.indexOf("-netdev") < 0) {   // guest has no NIC yet (Alpine, "-nic none") — add one routed to the netstack
         const host = opts.netWs.replace(/^wss?:\/\//, "").replace(/\/.*$/, "");
-        const netArgs = ["-netdev", "socket,id=vmnic,connect=" + host, "-device", "virtio-net-pci,netdev=vmnic,mac=02:00:00:00:00:01"];
+        // host_mtu: the guest's card moves packets of up to 64 KB, as the netstack does (Iosnet-src): 3-5 times the
+        // speed of 1500. A guest that resumes from a snapshot (Android) keeps the card it was saved with.
+        const mtu = a.indexOf("-incoming") < 0 ? ",host_mtu=65520" : "";
+        const netArgs = ["-netdev", "socket,id=vmnic,connect=" + host, "-device", "virtio-net-pci,netdev=vmnic,mac=02:00:00:00:00:01" + mtu];
         const ni = a.indexOf("-nic");
         if (ni >= 0) a.splice(ni, 2, ...netArgs); else a.push(...netArgs);
       }

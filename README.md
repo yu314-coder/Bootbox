@@ -178,6 +178,10 @@ how the cache is kept small.
   indivisible. CPU-Z, median of ten runs side by side with build 27 (Mac, 4 cores): 46.5 instead of 17.3 with one
   core, 113 instead of 43 with all four. Checked with 94,400 accesses at every alignment, across pages and with
   faults half way, and 300 random SSE routines whose results are the same bit for bit.
+- **Linux moves data over the network several times as fast:** the guest's network card and the app's network service
+  exchanged packets of 1500 bytes, and each one costs the emulated kernel the same work whatever its size. They now
+  carry up to 64 KB. Between the guest and the Mac it runs on: about 100 MB/s down instead of 16, and 54 up instead of
+  15. Android and your own images keep 1500.
 - **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
   stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time

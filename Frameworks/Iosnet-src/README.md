@@ -6,3 +6,7 @@
 
 It is package `iosnet` of the container2wasm module (`c2w-src/`, not tracked here). To rebuild, put it at
 `c2w-src/iosnet/iosnet.go` and follow the commands at the top of the file (gomobile bind, iOS + simulator).
+
+`dhcp-mtu.patch` is applied to gvisor-tap-vsock first: the stack takes packets of up to 64 KB, but its DHCP
+answer keeps saying 1500. The Linux guests get the large size from their network card (`host_mtu` in
+`Bootbox/web/vendor/qemu/run.js`); Android and imported PC systems stay at 1500.

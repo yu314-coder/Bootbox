@@ -1,7 +1,8 @@
 // Rebuild the app's Frameworks/Iosnet.xcframework (Bootbox 1.1, Go 1.27, caches on /Volumes/D):
-//   go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
-//   go get golang.org/x/mobile/bind@latest   # build-time only; not committed
-//   gomobile init && gomobile bind -target=ios,iossimulator -iosversion=15.0 -o Iosnet.xcframework ./iosnet
+//
+//	go install golang.org/x/mobile/cmd/gomobile@latest golang.org/x/mobile/cmd/gobind@latest
+//	go get golang.org/x/mobile/bind@latest   # build-time only; not committed
+//	gomobile init && gomobile bind -target=ios,iossimulator -iosversion=15.0 -o Iosnet.xcframework ./iosnet
 //
 // Package iosnet embeds the c2w-net gVisor user-space network stack into the iOS app so the
 // QEMU-Wasm guest gets REAL TCP/IP to the internet — standalone, no external proxy/computer,
@@ -40,8 +41,12 @@ func Start(listenAddr string) error {
 	mu.Unlock()
 
 	config := &gvntypes.Configuration{
-		Debug:             false,
-		MTU:               1500,
+		Debug: false,
+		// Packets of up to 64 KB between the netstack and the guest: a guest whose card has the same size (run.js:
+		// host_mtu, the Linux guests) moves 3-5 times as much data per second as with 1500, since the cost is per
+		// packet. TCP agrees on the smaller side's size, so guests that stay at 1500 work as before; dhcp-mtu.patch
+		// keeps 1500 in the DHCP answer for them (network cards of PC systems refuse 65520).
+		MTU:               65520,
 		Subnet:            "192.168.127.0/24",
 		GatewayIP:         "192.168.127.1",
 		GatewayMacAddress: "5a:94:ef:e4:0c:dd",
