@@ -512,6 +512,29 @@ static void maybe_free_addr64(TCGv_i64 a64)
     }
 }
 
+/*
+ * Bootbox: a 16-byte load into env, or a store from there, in one step. A helper call per SSE load and store
+ * was a third of the time of vector code; two 8-byte accesses are slow too, as the 16-byte read that follows
+ * has to wait for both writes. False: the caller has to do it the long way (/bootbox-tune ldst16=0).
+ */
+int bb_ldst16 = 1;
+bool tcg_gen_bb_ldst128_env(bool is_ld, TCGv_i64 addr, TCGArg idx, MemOp memop, intptr_t ofs)
+{
+    extern int bb_ld_deopt, wasm_reg_locals;
+    MemOp atom = memop & MO_ATOM_MASK;
+
+    if (!bb_ldst16 || !bb_ld_deopt || !wasm_reg_locals || tcg_ctx->addr_type != TCG_TYPE_I64 ||
+        ((tcg_ctx->gen_tb->cflags & CF_PARALLEL) && atom != MO_ATOM_NONE && atom != MO_ATOM_IFALIGN_PAIR)) {
+        return false;
+    }
+    check_max_alignment(get_alignment_bits(memop));
+    tcg_gen_req_mo(is_ld ? TCG_MO_LD_LD | TCG_MO_ST_LD : TCG_MO_LD_ST | TCG_MO_ST_ST);
+    memop = (memop & ~MO_ATOM_MASK) | MO_ATOM_NONE;
+    tcg_gen_op3(is_ld ? INDEX_op_bb_ld128_env : INDEX_op_bb_st128_env,
+                tcgv_i64_arg(addr), make_memop_idx(memop, idx), ofs);
+    return true;
+}
+
 static void tcg_gen_qemu_ld_i128_int(TCGv_i128 val, TCGTemp *addr,
                                      TCGArg idx, MemOp memop)
 {

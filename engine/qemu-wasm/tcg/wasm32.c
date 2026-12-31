@@ -1214,6 +1214,29 @@ static void tci_qemu_st(CPUArchState *env, uint64_t taddr, uint64_t val,
     }
 }
 
+/* bb_ld128_env, bb_st128_env: r0 is the env offset */
+static __attribute__((noinline)) void tci_bb_ldst128(CPUArchState *env, uint64_t taddr, uint32_t ofs, MemOpIdx oi,
+                                                     const void *tb_ptr, uint64_t *ptr, bool is_ld)
+{
+    uint8_t *reg = (uint8_t *)env + ofs;
+    uint64_t host = tlb_load(env, taddr, get_memop(oi), ptr, is_ld);
+
+    if (host) {
+        uint64_t *d = is_ld ? (uint64_t *)reg : (uint64_t *)(uintptr_t)host;
+        const uint64_t *f = is_ld ? (const uint64_t *)(uintptr_t)host : (const uint64_t *)reg;
+        uint64_t lo = f[0], hi = f[1];
+        d[0] = lo;
+        d[1] = hi;
+    } else if (is_ld) {
+        Int128 v = helper_ld16_mmu(env, taddr, oi, (uintptr_t)tb_ptr);
+        memcpy(reg, &v, 16);
+    } else {
+        Int128 v;
+        memcpy(&v, reg, 16);
+        helper_st16_mmu(env, taddr, v, oi, (uintptr_t)tb_ptr);
+    }
+}
+
 #if TCG_TARGET_REG_BITS == 64
 # define CASE_32_64(x) \
         case glue(glue(INDEX_op_, x), _i64): \
@@ -1983,6 +2006,17 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             tci_qemu_st(env, taddr, tmp64, oi, tb_ptr, ptr);
             break;
 
+        case INDEX_op_bb_ld128_env:
+            tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
+            BB_LD_ORDER();
+            tci_bb_ldst128(env, regs[r1], r0, oi, tb_ptr, ptr, true);
+            break;
+        case INDEX_op_bb_st128_env:
+            tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
+            BB_ST_ORDER();
+            tci_bb_ldst128(env, regs[r1], r0, oi, tb_ptr, ptr, false);
+            break;
+
         case INDEX_op_mb:
             /* Ensure ordering for all kinds */
             smp_mb();
@@ -2577,6 +2611,16 @@ __attribute__((noinline)) uintptr_t tci_hot_loop(CPUArchState *env, uint32_t *st
             BB_LD_ORDER();
             R[r0] = tci_qemu_ld(env, (uint32_t)R[r1], oi, tb_ptr, ptr);
             break;
+        case INDEX_op_bb_ld128_env:
+            tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
+            BB_LD_ORDER();
+            tci_bb_ldst128(env, R[r1], r0, oi, tb_ptr, ptr, true);
+            break;
+        case INDEX_op_bb_st128_env:
+            tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
+            BB_ST_ORDER();
+            tci_bb_ldst128(env, R[r1], r0, oi, tb_ptr, ptr, false);
+            break;
         case INDEX_op_qemu_st_a64_i32:
         case INDEX_op_qemu_st_a64_i64:
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
@@ -2894,6 +2938,9 @@ void bootbox_tune_init(void)
             } else if (!strcmp(key, "resumetest")) {
                 extern int bb_no_resume_test;
                 bb_no_resume_test = v == 0;
+            } else if (!strcmp(key, "ldst16")) {
+                extern int bb_ldst16;     /* tcg/tcg-op-ldst.c */
+                bb_ldst16 = v != 0;
             } else if (!strcmp(key, "chkcut")) {
                 extern int bb_chk_cut;
                 bb_chk_cut = v != 0;

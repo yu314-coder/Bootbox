@@ -3153,13 +3153,24 @@ static inline MemOp sse_atom16(DisasContext *s)
            ? MO_ATOM_IFALIGN : MO_ATOM_IFALIGN_PAIR;
 }
 
+bool tcg_gen_bb_ldst128_env(bool is_ld, TCGv_i64 addr, TCGArg idx, MemOp memop, intptr_t ofs);  /* tcg/tcg-op-ldst.c */
+#ifdef TARGET_X86_64
+#define gen_ldst16(is_ld, addr, idx, mop, ofs) tcg_gen_bb_ldst128_env(is_ld, addr, idx, mop, ofs)
+#else
+#define gen_ldst16(is_ld, addr, idx, mop, ofs) false
+#endif
+
 static inline void gen_ldo_env_A0(DisasContext *s, int offset, bool align)
 {
     MemOp atom = sse_atom16(s);
     MemOp mop = MO_128 | MO_LE | atom | (align ? MO_ALIGN_16 : 0);
     int mem_index = s->mem_index;
-    TCGv_i128 t = tcg_temp_new_i128();
+    TCGv_i128 t;
 
+    if (gen_ldst16(true, s->A0, mem_index, mop, offset)) {
+        return;
+    }
+    t = tcg_temp_new_i128();
     tcg_gen_qemu_ld_i128(t, s->A0, mem_index, mop);
     tcg_gen_st_i128(t, tcg_env, offset);
 }
@@ -3169,8 +3180,12 @@ static inline void gen_sto_env_A0(DisasContext *s, int offset, bool align)
     MemOp atom = sse_atom16(s);
     MemOp mop = MO_128 | MO_LE | atom | (align ? MO_ALIGN_16 : 0);
     int mem_index = s->mem_index;
-    TCGv_i128 t = tcg_temp_new_i128();
+    TCGv_i128 t;
 
+    if (gen_ldst16(false, s->A0, mem_index, mop, offset)) {
+        return;
+    }
+    t = tcg_temp_new_i128();
     tcg_gen_ld_i128(t, tcg_env, offset);
     tcg_gen_qemu_st_i128(t, s->A0, mem_index, mop);
 }
@@ -3179,9 +3194,17 @@ static void gen_ldy_env_A0(DisasContext *s, int offset, bool align)
 {
     MemOp mop = MO_128 | MO_LE | MO_ATOM_IFALIGN_PAIR;
     int mem_index = s->mem_index;
-    TCGv_i128 t0 = tcg_temp_new_i128();
-    TCGv_i128 t1 = tcg_temp_new_i128();
+    TCGv_i128 t0, t1;
 
+    /* half by half only where the second half cannot fault or the first half is not a register yet */
+    if ((align || offset == offsetof(CPUX86State, xmm_t0)) &&
+        gen_ldst16(true, s->A0, mem_index, mop | (align ? MO_ALIGN_32 : 0), offset + offsetof(YMMReg, YMM_X(0)))) {
+        tcg_gen_addi_tl(s->tmp0, s->A0, 16);
+        gen_ldst16(true, s->tmp0, mem_index, mop, offset + offsetof(YMMReg, YMM_X(1)));
+        return;
+    }
+    t0 = tcg_temp_new_i128();
+    t1 = tcg_temp_new_i128();
     tcg_gen_qemu_ld_i128(t0, s->A0, mem_index, mop | (align ? MO_ALIGN_32 : 0));
     tcg_gen_addi_tl(s->tmp0, s->A0, 16);
     tcg_gen_qemu_ld_i128(t1, s->tmp0, mem_index, mop);
@@ -3194,8 +3217,14 @@ static void gen_sty_env_A0(DisasContext *s, int offset, bool align)
 {
     MemOp mop = MO_128 | MO_LE | MO_ATOM_IFALIGN_PAIR;
     int mem_index = s->mem_index;
-    TCGv_i128 t = tcg_temp_new_i128();
+    TCGv_i128 t;
 
+    if (gen_ldst16(false, s->A0, mem_index, mop | (align ? MO_ALIGN_32 : 0), offset + offsetof(YMMReg, YMM_X(0)))) {
+        tcg_gen_addi_tl(s->tmp0, s->A0, 16);
+        gen_ldst16(false, s->tmp0, mem_index, mop, offset + offsetof(YMMReg, YMM_X(1)));
+        return;
+    }
+    t = tcg_temp_new_i128();
     tcg_gen_ld_i128(t, tcg_env, offset + offsetof(YMMReg, YMM_X(0)));
     tcg_gen_qemu_st_i128(t, s->A0, mem_index, mop | (align ? MO_ALIGN_32 : 0));
     tcg_gen_addi_tl(s->tmp0, s->A0, 16);

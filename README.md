@@ -173,6 +173,12 @@ how the cache is kept small.
   the default features, median of two sets of side-by-side runs: 44.9 instead of 35.1 and 42.9 instead of 31.7; one
   core unchanged (Mac).
   Sorting and function calls take 5-10% less time.
+- **Programs that use SSE run up to three times as fast:** each 16-byte load or store called a function of the engine,
+  and around every such call compiled code had to put the registers back into memory. They are now one address lookup
+  and one 16-byte move in compiled code; accesses with the AVX forms keep the old way where they have to be
+  indivisible. CPU-Z, median of ten runs side by side with build 27 (Mac, 4 cores): 46.5 instead of 17.3 with one
+  core, 113 instead of 43 with all four. Checked with 94,400 accesses at every alignment, across pages and with
+  faults half way, and 300 random SSE routines whose results are the same bit for bit.
 - **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
   stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time

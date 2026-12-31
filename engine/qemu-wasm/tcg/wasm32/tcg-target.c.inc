@@ -170,6 +170,9 @@ static TCGConstraintSetIndex tcg_target_op_def(TCGOpcode op)
     case INDEX_op_qemu_ld_a64_i32:
         return C_O1_I1(r, r);
 
+    case INDEX_op_bb_ld128_env:
+    case INDEX_op_bb_st128_env:
+        return C_O0_I1(r);
     case INDEX_op_qemu_ld_a32_i64:
     case INDEX_op_qemu_ld_a64_i64:
         return C_O1_I1(r, r);
@@ -6281,6 +6284,35 @@ static void tcg_out_qemu_st(TCGContext *s, TCGOpcode opc, const TCGArg *args, bo
     tcg_tci_out_qemu_ldst(s, opc, args);
     tcg_wasm_out_qemu_st(s, args, is_64);
 }
+/* args: address, MemOpIdx, env offset (tcg_gen_bb_ldst128_env) */
+static void tcg_out_bb_ldst128(TCGContext *s, TCGOpcode opc, const TCGArg *args)
+{
+    bool is_ld = opc == INDEX_op_bb_ld128_env;
+    TCGArg a[3] = { args[2], args[0], args[1] };
+    uint8_t base;
+
+    bb_ldst_op_ptr = (const void *)cur_tci_ptr(s);
+    tcg_tci_out_qemu_ldst(s, opc, a);
+    base = tcg_wasm_out_tlb_load(s, args[0], args[1], is_ld);
+    if (is_ld) {
+        tcg_wasm_out_op_global_get_r_i32(s, TCG_AREG0);
+        tcg_wasm_out_op_local_get(s, base);
+        tcg_wasm_out_op_i32_wrap_i64(s);
+    } else {
+        tcg_wasm_out_op_local_get(s, base);
+        tcg_wasm_out_op_i32_wrap_i64(s);
+        tcg_wasm_out_op_global_get_r_i32(s, TCG_AREG0);
+    }
+    wfp_simd(s, 0x00);                                         /* v128.load */
+    tcg_wasm_out_leb128_uint32_t(s, 0);
+    tcg_wasm_out_leb128_uint32_t(s, is_ld ? 0 : args[2]);
+    wfp_simd(s, 0x0b);                                         /* v128.store */
+    tcg_wasm_out_leb128_uint32_t(s, 0);
+    tcg_wasm_out_leb128_uint32_t(s, is_ld ? args[2] : 0);
+    if (is_ld && wxc_on()) {
+        wxc_kill(args[2], 16);
+    }
+}
 static void tcg_out_deposit_i32(TCGContext *s, TCGOpcode opc, TCGReg dest, TCGReg arg1, TCGReg arg2, int pos, int len)
 {
     TCGArg max = opc == INDEX_op_deposit_i32 ? 32 : 64;
@@ -6617,6 +6649,10 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
     case INDEX_op_qemu_st_a32_i32:
     case INDEX_op_qemu_st_a64_i32:
         tcg_out_qemu_st(s, opc, args, false);
+        break;
+    case INDEX_op_bb_ld128_env:
+    case INDEX_op_bb_st128_env:
+        tcg_out_bb_ldst128(s, opc, args);
         break;
     case INDEX_op_qemu_ld_a32_i64:
     case INDEX_op_qemu_ld_a64_i64:

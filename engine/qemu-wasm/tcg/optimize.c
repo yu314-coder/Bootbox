@@ -1924,6 +1924,15 @@ static bool fold_qemu_ld(OptContext *ctx, TCGOp *op)
     return false;
 }
 
+static bool fold_bb_ldst128_env(OptContext *ctx, TCGOp *op)
+{
+    if (op->opc == INDEX_op_bb_ld128_env) {
+        remove_mem_copy_in(ctx, op->args[2], op->args[2] + 15);
+    }
+    ctx->prev_mb = NULL;
+    return false;
+}
+
 static bool fold_qemu_st(OptContext *ctx, TCGOp *op)
 {
     /* Opcodes that touch guest memory stop the mb optimization.  */
@@ -2530,6 +2539,10 @@ void tcg_optimize(TCGContext *s)
         case INDEX_op_qemu_ld_a32_i128:
         case INDEX_op_qemu_ld_a64_i128:
             done = fold_qemu_ld(&ctx, op);
+            break;
+        case INDEX_op_bb_ld128_env:
+        case INDEX_op_bb_st128_env:
+            done = fold_bb_ldst128_env(&ctx, op);
             break;
         case INDEX_op_qemu_st8_a32_i32:
         case INDEX_op_qemu_st8_a64_i32:
