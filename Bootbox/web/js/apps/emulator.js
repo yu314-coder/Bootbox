@@ -614,7 +614,9 @@
   // high - a sideways desktop there used only the middle third of the screen. Multiples of 8.
   function directSize() {
     try {
-      const w = window.innerWidth, h = window.innerHeight - 96;   // (less the key bar and the status line)
+      let w = window.innerWidth, h = window.innerHeight - 96;   // (less the key bar and the status line)
+      const pane = document.getElementById("screen_container");   // the real pane, unless a keyboard has it squeezed right now
+      if (pane && pane.clientWidth && pane.clientHeight > window.innerHeight * 0.6 && !document.documentElement.classList.contains("bb-osk")) { w = pane.clientWidth; h = pane.clientHeight; }
       if (!(w > 0 && h > 0)) return [1024, 768];
       if (w >= h) return [Math.max(1024, Math.min(1440, Math.round(768 * w / h / 8) * 8)), 768];
       return [928, Math.max(1024, Math.min(1648, Math.round(928 * h / w / 8) * 8))];
@@ -1849,7 +1851,7 @@
             if (!window.QEMU_PANEL) {
               await new Promise((res, rej) => {
                 const s = document.createElement("script");
-                s.src = "vendor/qemu/panel.js?v=117";
+                s.src = "vendor/qemu/panel.js?v=118";
                 s.onload = res; s.onerror = () => rej(new Error("missing QEMU panel"));
                 document.head.appendChild(s);
               });

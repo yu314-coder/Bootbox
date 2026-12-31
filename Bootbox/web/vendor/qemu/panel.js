@@ -25,6 +25,7 @@
       ".q64-wrap{display:flex;flex-direction:row;width:100%;height:100%;white-space:normal;color:#cdd6e6}" +
       ".q64-term{flex:1;min-width:0;height:100%;position:relative;overflow:hidden;background:#0b0f1a}" +
       ".q64-panel{width:320px;flex:0 0 320px;height:100%;display:flex;flex-direction:column;background:#0e131c;border-left:1px solid #20283a;color:#cdd6e6;font-family:'Cascadia Mono',Consolas,monospace}" +
+      ".q64-panel,.q64-body{min-height:0}" +   /* or the picture keeps the panel at its own height: cut off when a keyboard opens, instead of scaled */
       ".q64-panel.gui-active{width:52%;flex-basis:52%}" +
       /* desktop mode: the GUI is the whole screen (no console pane) */
       ".q64-panel.q64-desk{flex:1 1 100%!important;width:100%!important;border-left:none}" +
