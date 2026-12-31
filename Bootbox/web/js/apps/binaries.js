@@ -21,20 +21,10 @@
             <h2>🧩 Compatibility Center</h2>
             <p style="opacity:.7;font-size:13px">Import an <b>.exe</b> or <b>.apk</b> from Files / AirDrop / a
             USB drive (share → “Open in MiniOS”), then inspect it here.</p>
-            <button class="btn" id="ski-demo" style="margin:2px 0 8px">🎿 Try the SkiFree demo (real .exe via Wine)</button>
             <div id="blist"></div>
             ${names.length ? "" : '<div style="opacity:.6;margin-top:10px">No binaries imported yet.</div>'}
           </div>`;
           const list = body.querySelector("#blist");
-          const demo = body.querySelector("#ski-demo");
-          if (demo) demo.onclick = async () => {
-            try {
-              const r = await fetch("ski32.exe"); if (!r.ok) throw new Error("demo not bundled");
-              const buf = new Uint8Array(await r.arrayBuffer());
-              if (window.WineRuntime) WineRuntime.run({ exeBytes: buf, exeName: "ski32.exe" });
-              else Kernel.notify("Wine", "Wine runtime not available.");
-            } catch (e) { Kernel.notify("SkiFree demo", e.message || String(e)); }
-          };
           names.forEach(name => {
             const row = document.createElement("div");
             row.className = "list-row";
@@ -75,22 +65,9 @@
                 <div class="toolbar" style="border:none">
                   <button class="btn" id="run">▶ Run harness</button>
                   ${r.kind === "apk" ? '<button class="btn" id="dex">🤖 Execute DEX (real)</button>' : ""}
-                  ${r.kind === "exe" ? '<button class="btn" id="wine">🍷 Run with Wine (real .exe)</button>' : ""}
                 </div>
                 <div id="dexout" class="term" style="display:none;height:180px;margin-top:8px"></div></div>`;
               b.querySelector("#run").onclick = () => Launcher.open(r);
-              const wineBtn = b.querySelector("#wine");
-              if (wineBtn) wineBtn.onclick = async () => {
-                let exeBytes = null;
-                try {
-                  const res = await Kernel.sys.readBinary(r.name);
-                  if (res && res.base64) {
-                    const bin = atob(res.base64); exeBytes = new Uint8Array(bin.length);
-                    for (let i = 0; i < bin.length; i++) exeBytes[i] = bin.charCodeAt(i);
-                  }
-                } catch (e) {}
-                WineRuntime.run({ exeBytes, exeName: r.name });
-              };
               const dexBtn = b.querySelector("#dex");
               if (dexBtn) dexBtn.onclick = async () => {
                 const out = b.querySelector("#dexout"); out.style.display = "block"; out.textContent = "Extracting classes.dex…\n";

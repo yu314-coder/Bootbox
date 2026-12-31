@@ -1,6 +1,6 @@
 # Bootbox Privacy Policy
 
-_Last updated: November 3, 2026_
+_Last updated: December 31, 2026_
 
 Bootbox is a virtual-machine app for iPad and iPhone. It runs operating systems such as Linux and Android
 inside the app. This policy explains what happens to your information when you use it.
@@ -22,6 +22,8 @@ photos or files.
   saved machine states are stored in the app's storage on your device. Some are visible in the Files app
   under "Bootbox Files". They are included in your device backups according to your iOS settings. Deleting the app
   deletes them.
+- **Shared folder.** Files you put in the Shared folder are visible to the Linux and Android systems you start, and
+  files those systems save there come back to it. They stay on the device.
 - **Settings.** Your choices (for example memory size, number of CPU cores and display options) are stored
   on your device.
 
@@ -37,8 +39,9 @@ photos or files.
   supply yourself, internet access passes through a public WebSocket relay operated by a third party
   (relay.widgetry.org, from the open-source v86 project). That relay carries the virtual machine's network
   traffic. You can turn it off in UEFI Firmware Setup → Advanced → Guest Internet.
-- **Web links.** Links opened from the Linux browser open in your device's own browser, under that
-  browser's privacy policy.
+  Your own images started with two or more CPU cores use the built-in network stack instead, like the Linux systems.
+- **Web browsers inside a virtual machine.** The browsers in Linux and Android run inside the emulated computer.
+  The sites you open there receive the same information as from any other browser, under their own privacy policies.
 
 ## Camera, microphone and files
 

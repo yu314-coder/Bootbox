@@ -22,7 +22,7 @@
     { id: "x64pw", name: "Linux (Terminal)", sub: "64-bit Linux console · Python 3.12 + pip · Wine for .exe · internet", icon: "🐍", svg: "terminal", tag: "TERMINAL", dlMB: 294,
       guest: "x64pw", ram: 1536,
       note: "64-bit (x86_64) Alpine Linux in a terminal — cores 1–8 in UEFI Setup. Python 3.12 + pip, Wine (32 & 64-bit .exe) and real internet. Terminal on the LEFT; the panel on the RIGHT has quick buttons and shows graphical output when you start an X app or a Wine .exe. Downloaded once (~294 MB), then the guest disk is read straight from this device's storage as needed." },
-    { id: "android64", name: "Android", sub: "Android 12 ARM64 · runs ARM apps · GPU-accelerated · Pixel-style launcher · quad-core", icon: "🤖", svg: "android", tag: "ANDROID", dlMB: 903,
+    { id: "android64", name: "Android", sub: "Android 12 ARM64 · runs ARM apps · GPU-accelerated · quad-core", icon: "🤖", svg: "android", tag: "ANDROID", dlMB: 903,
       guest: "android64", ram: 1024,
       note: "Android 12 for ARM64 (arm64-v8a), so apps with ARM-only native code run. 4 emulated cores; every screen is drawn on the iPad's GPU (Bootbox GPU bridge). It resumes from a snapshot taken at the home screen (Lawnchair launcher, Back / Home / Recents buttons), so it opens in seconds instead of a multi-minute cold boot. Touch the screen directly — touches go straight to Android's touchscreen and a dot shows each finger; ⌨ Keyboard types text. Web (on the home screen) is a browser with tabs that runs inside Android. Downloaded once (~1 GB). No Google Play." },
   ];
@@ -783,6 +783,10 @@
           { t: "info", label: "Model", value: dev ? (dev.model + " · " + (dev.model === "iPad" ? "iPadOS " : "iOS ") + dev.osVersion) : (navigator.platform || "—") },
           { t: "info", label: "CPU cores", value: dev ? (dev.perfCores ? dev.cores + " (" + dev.perfCores + " performance + " + dev.effCores + " efficiency)" : String(dev.cores)) : String(navigator.hardwareConcurrency || "—") },
           { t: "info", label: "Memory", value: dev && dev.ram ? fmtBytes(dev.ram) + (dev.memLimitMB ? " · page limit " + fmtBytes(dev.memLimitMB * 1048576) : "") : "—" },
+          { t: "sep", label: "About" },
+          { t: "action", label: "Privacy", act: "legal:privacy", help: "What stays on this device and which connections Bootbox makes." },
+          { t: "action", label: "Licences & Source Code", act: "legal:licences", help: "The open-source software in Bootbox, its licences and where to get the source code." },
+          { t: "action", label: "Help & Report a Problem", act: "legal:help", help: "How to contact the developer." },
           { t: "sep", label: "Clock" },
           { t: "info", label: "System Date", value: t.date },
           { t: "info", label: "System Time", value: t.time },
@@ -811,7 +815,7 @@
           { t: "toggle", label: "GPU Acceleration", sub: "Linux (Desktop): OpenGL on the iPad's GPU", key: "gpuOn",
             help: "On (default): OpenGL programs in Linux (Desktop) — glmark2, the GPU benchmark, 3D apps — draw on the iPad's GPU through the Bootbox GPU bridge (WebGL), and the emulated CPU only prepares the commands. It also carries the desktop's direct display (desktop v21): the screen is read straight from the emulator's memory and the pointer and keys go to a virtual tablet and keyboard, with no VNC server in Linux. Off: everything is drawn by Mesa's software renderer (llvmpipe) on the emulated CPU and the desktop is shown over VNC, as before. If WebGL is not available, Linux uses the software renderer by itself. One OpenGL program uses the GPU at a time; a second one opened at the same time draws in software. Applies on the next boot." },
           { t: "sep", label: "Linux Kernel" },
-          { t: "note", text: "Linux (Desktop) and Linux (Terminal) boot a real Linux 6.1 kernel. These options change its command line for the next boot — like editing a GRUB entry. Android and the Windows images don't use them. If a boot goes wrong, switch them back here (or clear the extra parameters) and boot again." },
+          { t: "note", text: "Linux (Desktop) and Linux (Terminal) boot a real Linux 6.1 kernel. These options change its command line for the next boot — like editing a GRUB entry. Android and your own images don't use them. If a boot goes wrong, switch them back here (or clear the extra parameters) and boot again." },
           { t: "toggle", label: "Show All Kernel Messages", sub: "verbose boot (loglevel=7)", key: "verboseBoot",
             help: "Prints every kernel message while Linux boots (adds loglevel=7; normally only warnings show). You see them in Linux (Terminal)'s console — useful when a boot stops somewhere and you want to see where. Printing costs a little boot time. Applies on the next boot." },
           { t: "text", label: "Extra Kernel Parameters", key: "kernelExtra", placeholder: "e.g. maxcpus=2",
@@ -1059,6 +1063,20 @@
       document.body.appendChild(ov);
     }
 
+    // Privacy, licences, contact: a page that comes with the app (legal.html), so it is there without a network.
+    function showLegal(part) {
+      if (document.getElementById("bb-legal")) return;
+      const ov = document.createElement("div");
+      ov.id = "bb-legal"; ov.className = "fw";
+      ov.style.cssText = "position:fixed;inset:0;z-index:99999;height:auto;background:#05080f;padding:14px;" +
+        "padding-top:max(14px,env(safe-area-inset-top));padding-bottom:max(14px,env(safe-area-inset-bottom))";
+      ov.innerHTML = '<div style="display:flex;align-items:center;margin-bottom:10px"><b style="flex:1;font-size:16px">About Bootbox</b>' +
+        '<button class="fw-btn">Close</button></div>' +
+        '<iframe src="legal.html#' + part + '" style="flex:1;width:100%;border:0;border-radius:12px;background:#0b0f17"></iframe>';
+      ov.querySelector("button").onclick = () => ov.remove();
+      document.body.appendChild(ov);
+    }
+
     function doAction(act) {
       if (act === "save") { persist(); hooks.onBack && hooks.onBack(); }
       else if (act === "discard") { hooks.onBack && hooks.onBack(); }
@@ -1077,6 +1095,7 @@
           .catch(e => setHelp({ label: "Reset failed", help: String((e && e.message) || e) }));
       }
       else if (act === "webbench") showWebBench();
+      else if (act && act.indexOf("legal:") === 0) showLegal(act.slice(6));
       else if (act && act.indexOf("boot:") === 0) {
         const sys = SYSTEMS.find(x => x.id === act.slice(5));
         if (sys) { persist(); hooks.onBoot && hooks.onBoot(systemToArgs(sys, s)); }

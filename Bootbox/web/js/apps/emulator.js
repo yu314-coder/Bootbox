@@ -20,7 +20,6 @@
   const WASM = "vendor/v86/v86.wasm";
   const BIOS = "vendor/v86/bios/seabios.bin";
   const VGABIOS = "vendor/v86/bios/vgabios.bin";
-  const LIB_CDN = "https://cdn.jsdelivr.net/npm/v86@latest/build/libv86.js";
 
   // Guest profiles. No OS image is bundled in the app — every system is an ISO
   // the user downloads (Bootbox BIOS) or imports themselves, booted via "custom".
@@ -1211,13 +1210,7 @@
       const s = document.createElement("script");
       s.src = LIB;
       s.onload = res;
-      s.onerror = () => {
-        // offline engine missing — try CDN once
-        const s2 = document.createElement("script");
-        s2.src = LIB_CDN; s2.onload = res;
-        s2.onerror = () => rej(new Error("v86 engine not found (bundled or network)"));
-        document.head.appendChild(s2);
-      };
+      s.onerror = () => rej(new Error("v86 engine not found in the app"));   // engines only ever come with the app
       document.head.appendChild(s);
     });
   }
@@ -1501,12 +1494,12 @@
         function showPerf() {
           const p = cachedPerf;
           const icon = p.tier === "fast" ? "⚡" : p.tier === "slow" ? "🐢" : "⏱";
-          const label = p.tier === "fast" ? "Fast (JIT)" : p.tier === "medium" ? "Medium" : "Slow — enable JIT";
+          const label = p.tier === "fast" ? "Fast" : p.tier === "medium" ? "Medium" : "Slow";
           perfEl.className = "emu-perf " + p.tier;
           perfEl.textContent = icon + " " + label;
           perfEl.title = "Emulation benchmark: " + p.ms + "ms. " +
-            (p.tier === "slow" ? "Sideload (AltStore/TrollStore) or attach Xcode to enable full JIT for big speedups." :
-             "WASM JIT active — x86 is translated to native ARM by WebKit.");
+            (p.tier === "slow" ? "Close other apps, let the device cool down or turn Low Power Mode off." :
+             "x86 is translated to WebAssembly, which runs at full speed here.");
           // Low Power Mode / heat cap the CPU clock: an iPad Air M3 that should score ~50 ms here showed
           // "Medium" and ran CPU-Z ~2.5x below the same software on a Mac. Say why, on the badge itself.
           if (window.Bridge && Bridge.onDevice) {
@@ -1849,7 +1842,7 @@
               });
             }
             if (cachedPerf && cachedPerf.tier === "slow") {
-              status.textContent = "64-bit on a slow device is very sluggish — enable JIT (sideload) or use the 32-bit desktop. Loading anyway…";
+              status.textContent = "64-bit on a slow device is very sluggish — close other apps and turn Low Power Mode off. Loading anyway…";
             }
             // "Desktop" guest → full-screen graphical desktop (no console); plain 64-bit → [ terminal | GUI-only ].
             const panel64 = window.QEMU_PANEL.make(body.querySelector("#screen_container"), { mode: g.gui ? "desktop" : "console" });

@@ -37,6 +37,14 @@ final class SystemBridge: NSObject {
         case "memLimit":
             // Waits (up to ~20 s) for the one-time probe if it is still running.
             MemoryProbe.shared.whenDone { respond(true, ["limitMB": $0 ?? 0, "how": MemoryProbe.lastHow]) }
+        case "openLink":
+            // The About page's links (privacy policy, source code, contact) open in the device's browser.
+            guard let s = payload["url"] as? String, let url = URL(string: s), url.scheme == "https",
+                  ["github.com", "yu314-coder.github.io", "www.gnu.org", "www.mozilla.org", "www.apache.org"].contains(url.host ?? "") else {
+                return respond(false, "link not allowed")
+            }
+            DispatchQueue.main.async { UIApplication.shared.open(url) }
+            respond(true, true)
         case "haptic":
             let gen = UIImpactFeedbackGenerator(style: .light)
             gen.impactOccurred()

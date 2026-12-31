@@ -70,7 +70,6 @@ built for learning Linux, scripting, retro computing and experiments.
 │  │  │  · QEMU-Wasm x86-64 (SMP, ACPI, virtio, 9p)    │  │  │
 │  │  │  · QEMU-Wasm aarch64 (ARM64: Android)          │  │  │
 │  │  │  · v86 (32-bit x86: your own images and ISOs)  │  │  │
-│  │  │  · Boxedwine (Wine in the browser)             │  │  │
 │  │  │  · noVNC (Linux desktop + direct Android UI)   │  │  │
 │  │  └────────────────────────────────────────────────┘  │  │
 │  └──────────────────────────────────────────────────────┘  │
@@ -668,7 +667,6 @@ Bootbox/                    Swift host app
     vendor/qemu-desktop/        desktop-guest loader (shares the x86-64 engine binary)
     vendor/qemu-android/        Android guest QEMU arguments (runs on the ARM64 engine)
     vendor/v86/                 v86 (32-bit x86 in wasm)
-    vendor/boxedwine/           Boxedwine
     vendor/novnc/               noVNC (guest GUI)
 FileProvider/               Files-app integration (classic NSFileProviderExtension)
 Frameworks/Iosnet.xcframework   gVisor netstack (Go, via gomobile)
@@ -897,7 +895,6 @@ Bootbox stands on excellent open source:
 - **[noVNC](https://github.com/novnc/noVNC)** (MPL-2.0) — the guest GUI viewer
 - **[ReDroid](https://github.com/remote-android/redroid-doc)** — Android-in-container userspace
 - **[LibVNCServer](https://github.com/LibVNC/libvncserver)** (GPL-2.0+) — Android framebuffer/input bridge
-- **[Boxedwine](https://github.com/danoon2/Boxedwine)** (GPL-2.0) — Wine in the browser
 - **[xterm.js](https://github.com/xtermjs/xterm.js)** (MIT) +
   [xterm-pty](https://github.com/mame/xterm-pty) — the serial console
 - **[iSH](https://github.com/ish-app/ish)** — whose classic File Provider implementation

@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>About Bootbox</title>
+<style>
+body{margin:0;padding:18px 20px 40px;background:#0b0f17;color:#cfdcf0;font:15px/1.55 -apple-system,system-ui,sans-serif;max-width:820px;-webkit-text-size-adjust:100%}
+h2{color:#fff;font-size:20px;margin:30px 0 8px} h3{color:#9fd0ff;font-size:15px;margin:20px 0 6px}
+table{border-collapse:collapse;width:100%;font-size:14px} td{border-bottom:1px solid #1d2a40;padding:8px 8px 8px 0;vertical-align:top}
+button.l{display:inline-block;margin:6px 8px 6px 0;padding:10px 14px;border:1px solid #2b6cb0;border-radius:10px;background:#10233c;color:#9fd0ff;font:600 14px -apple-system,sans-serif}
+pre{white-space:pre-wrap;font:12px/1.5 ui-monospace,Menlo,monospace;background:#060d18;border:1px solid #1d3a59;border-radius:10px;padding:12px;max-height:60vh;overflow:auto}
+.s{font-size:12px;color:#8fa3bf}
+</style></head><body>
+<h2 id="privacy">Privacy</h2>
+<p><b>Bootbox collects no data.</b> It has no accounts, analytics, advertising or tracking. Systems, files and settings stay on this device.</p>
+<p>Bootbox connects to the network for these things only:</p>
+<ul>
+<li>It downloads a system you choose, and the list of newer versions, from the developer's releases on github.com.</li>
+<li>Programs inside a system reach the sites they ask for, directly from this device.</li>
+<li>Your own images on the 32-bit engine (one CPU core) use a public relay run by a third party, relay.widgetry.org. Turn it off under Advanced › Guest Internet.</li>
+</ul>
+<button class="l" data-u="https://yu314-coder.github.io/privacy.html#bootbox">Privacy policy</button>
+
+<h2 id="licences">Licences and source code</h2>
+<p>Bootbox is built on open-source software. The source of the changed QEMU engines, with the build recipe, is published with the app's own source.</p>
+<button class="l" data-u="https://github.com/yu314-coder/Bootbox">Source code</button><button class="l" data-u="https://github.com/yu314-coder/Bootbox/tree/main/engine">Engine source</button>
+<h3>In the app</h3><table><tr><td>QEMU 8.2, through qemu-wasm (changed for Bootbox)</td><td>GPL-2.0</td><td>the 64-bit engines</td></tr><tr><td>SeaBIOS and VGA BIOS</td><td>LGPL-3.0 / LGPL-2.1</td><td>firmware of the emulated PC</td></tr><tr><td>v86</td><td>BSD-2-Clause</td><td>the 32-bit PC engine</td></tr><tr><td>noVNC (changed), pako</td><td>MPL-2.0, MIT</td><td>the screen of a system</td></tr><tr><td>xterm.js, xterm-pty</td><td>MIT</td><td>the text console</td></tr><tr><td>gvisor-tap-vsock, gVisor, container2wasm</td><td>Apache-2.0</td><td>the network inside the app</td></tr><tr><td>Go libraries</td><td>BSD-3-Clause</td><td>the network inside the app</td></tr></table>
+<h3>In the systems you download</h3><table><tr><td>Linux 6.1, BusyBox, Openbox, tint2, PCManFM, sysbench</td><td>GPL-2.0</td><td>Linux</td></tr><tr><td>glmark2</td><td>GPL-3.0</td><td>Linux</td></tr><tr><td>Wine, WebKitGTK, 7-Zip</td><td>LGPL</td><td>Linux</td></tr><tr><td>Alpine Linux packages, Python, Mesa, mimalloc</td><td>their own licences (MIT, PSF and others)</td><td>Linux</td></tr><tr><td>Android Open Source Project 12</td><td>Apache-2.0 and others</td><td>Android</td></tr></table>
+<h3>Licence texts</h3>
+<button class="l" data-t="licenses/GPL-2.0.txt">GPL-2.0</button><button class="l" data-t="licenses/LGPL-2.1.txt">LGPL-2.1</button><button class="l" data-t="licenses/Apache-2.0.txt">Apache-2.0</button><button class="l" data-u="https://www.mozilla.org/MPL/2.0/">MPL-2.0</button><button class="l" data-u="https://www.gnu.org/licenses/">GPL-3.0 and LGPL-3.0</button>
+<pre id="text" style="display:none"></pre>
+<h3>MIT</h3><p class="s">xterm.js: Copyright (c) 2017-2019 The xterm.js authors, 2014-2016 SourceLair Private Company, 2012-2013 Christopher Jeffrey. xterm-pty: Copyright (c) Yusuke Endoh. pako: Copyright (C) 2014-2016 Vitaly Puzrin.</p><p class="s">Permission is hereby granted, free of charge, to any person obtaining a copy of this software and associated documentation files (the "Software"), to deal in the Software without restriction, including without limitation the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions: The above copyright notice and this permission notice shall be included in all copies or substantial portions of the Software. THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.</p>
+<h3>BSD</h3><p class="s">v86: Copyright (c) 2012, The v86 contributors. Go: Copyright 2009 The Go Authors; for Go also: neither the name of the copyright holder nor the names of its contributors may be used to endorse or promote products derived from this software without specific prior written permission.</p><p class="s">Redistribution and use in source and binary forms, with or without modification, are permitted provided that the following conditions are met: (1) Redistributions of source code must retain the above copyright notice, this list of conditions and the following disclaimer. (2) Redistributions in binary form must reproduce the above copyright notice, this list of conditions and the following disclaimer in the documentation and/or other materials provided with the distribution. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.</p>
+<h3>Trademarks</h3><p class="s">Linux is a registered trademark of Linus Torvalds. Android is a trademark of Google LLC. Windows is a trademark of Microsoft Corporation. CPU-Z is a product of CPUID. All other names belong to their owners. Bootbox is an independent app and is not connected with or endorsed by any of them. It does not contain or download Windows.</p>
+
+<h2 id="help">Help and problems</h2>
+<p>Something doesn't work, or a system Bootbox offers contains something that shouldn't be there? Tell the developer:</p>
+<button class="l" data-u="https://github.com/yu314-coder/Bootbox/issues">Report a problem</button>
+<script>
+document.querySelectorAll("button.l").forEach(function (b) {
+  b.onclick = function () {
+    if (b.dataset.t) {
+      var p = document.getElementById("text");
+      fetch(b.dataset.t).then(function (r) { if (!r.ok) throw new Error(r.status); return r.text(); })
+        .then(function (t) { p.textContent = t; p.style.display = "block"; p.scrollTop = 0; })
+        .catch(function (e) { p.textContent = "Could not open the text: " + e.message; p.style.display = "block"; });
+      return;
+    }
+    var B = window.parent && window.parent.Bridge;
+    if (B && B.onDevice) B.call("system", "openLink", { url: b.dataset.u }); else window.open(b.dataset.u, "_blank");
+  };
+});
+</script></body></html>
