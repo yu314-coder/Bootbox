@@ -32,11 +32,31 @@ final class LocalServer {
                     self?.port = p
                     completion(URL(string: "http://127.0.0.1:\(p)/"))
                 }
-                if case .failed = state { completion(nil) }
+                if case .failed = state {
+                    // Stopped after it had been serving (iOS may do that while the app is suspended): the page and
+                    // the guest's disk use this port, so serve on it again.
+                    if let self = self, self.port != 0 { self.serveAgain() } else { completion(nil) }
+                }
             }
             listener = l
             l.start(queue: queue)
         } catch { completion(nil) }
+    }
+
+    private func serveAgain() {
+        listener?.cancel(); listener = nil
+        queue.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+            guard let self = self, self.listener == nil, let p = NWEndpoint.Port(rawValue: self.port) else { return }
+            let params = NWParameters.tcp
+            params.requiredInterfaceType = .loopback
+            params.allowLocalEndpointReuse = true
+            guard let l = try? NWListener(using: params, on: p) else { self.serveAgain(); return }
+            l.newConnectionHandler = { [weak self] conn in self?.handle(conn) }
+            l.stateUpdateHandler = { [weak self] state in if case .failed = state { self?.serveAgain() } }
+            self.listener = l
+            l.start(queue: self.queue)
+            NSLog("[server] listening again on \(self.port)")
+        }
     }
 
     private func handle(_ conn: NWConnection) {

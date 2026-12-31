@@ -156,6 +156,7 @@
     // load.js (data preloader) + arg-module.js (qemu args) define/extend global Module.
     // lazypack.js first: load.js reads an expanded, Range-served pack on demand through it.
     await loadScript(new URL("lazypack.js", RUN_JS_URL).href).catch(() => {});
+    if (opts.netWs) await loadScript(new URL("netlink.js", RUN_JS_URL).href).catch(() => {});   // a network that reconnects
     if (opts.diskCacheMB && self.BootboxLazyPack) self.BootboxLazyPack.cacheMB = opts.diskCacheMB;   // per disk
     await loadScript(base + "load.js");
     await loadScript(base + "arg-module.js");
@@ -229,6 +230,7 @@
     if (opts.netWs && self.Module && self.Module.arguments) {
       self.Module.websocket = self.Module.websocket || {};
       self.Module.websocket.url = opts.netWs;
+      if (self.BBNetLink) self.BBNetLink.install(opts.netWs);
       const a = self.Module.arguments;
       if (a.indexOf("-netdev") < 0) {   // guest has no NIC yet (Alpine, "-nic none") — add one routed to the netstack
         const host = opts.netWs.replace(/^wss?:\/\//, "").replace(/\/.*$/, "");

@@ -40,13 +40,33 @@
   // as UTF-16/UTF-8 instead (seen: 524287 chars for 1 MB). Any such mis-decode is detected (length or
   // an out-of-range char) and the range re-requested starting a byte or two earlier, so it no longer
   // begins with a BOM; the extra leading bytes are dropped. (Lazy files never start at offset 0.)
+  // A read that gets no answer is repeated: in the background iOS cuts the connection to the app's own server
+  // (each try then ends after WebKit's 10 s), and an exception here would leave the engine thread that asked
+  // waiting for good - programs hung after a return to the app. After GIVE_UP_MS of trying the guest gets a
+  // disk error (time spent suspended does not count: one try counts as 11 s at most).
+  const GIVE_UP_MS = 120000;
+  let eio = null;                  // makes the engine's own "I/O error" exception (install)
+  function rangeRequest(url, from, to) {
+    for (let spent = 0, pause = 20; ;) {
+      const t = performance.now(), x = new XMLHttpRequest();
+      let err = null;
+      try {
+        x.open("GET", url, false);
+        x.overrideMimeType("text/plain; charset=x-user-defined");
+        x.setRequestHeader("Range", "bytes=" + from + "-" + (to - 1));
+        x.send(null);
+      } catch (e) { err = e; }
+      if (!err && x.status) return x;
+      if (!spent) { try { console.log("[disk] no answer at " + from + ", trying again: " + ((err && err.message) || "no status")); } catch (e) {} }
+      for (const u = performance.now() + pause; performance.now() < u;) { /* this thread may not sleep */ }
+      pause = Math.min(250, pause * 2);
+      spent += Math.min(11000, performance.now() - t);
+      if (spent > GIVE_UP_MS) throw (eio ? eio() : (err || new Error("lazy pack: no answer at " + from)));
+    }
+  }
   function syncRange(url, start, end) {
     for (let pre = 0; pre <= 4 && pre <= start; pre++) {
-      const x = new XMLHttpRequest();
-      x.open("GET", url, false);
-      x.overrideMimeType("text/plain; charset=x-user-defined");
-      x.setRequestHeader("Range", "bytes=" + (start - pre) + "-" + (end - 1));
-      x.send(null);
+      const x = rangeRequest(url, start - pre, end);
       if (x.status !== 206 && x.status !== 200) throw new Error("lazy pack read HTTP " + x.status + " at " + start);
       const s = x.responseText, want = end - start + pre;
       if (s.length !== want) continue;
@@ -176,6 +196,7 @@
   // Create every file of the pack in MEMFS. Small ones are fetched now (resolves when done).
   async function install(Module, url, files) {
     const FS = Module.FS;
+    if (FS.ErrnoError) eio = () => new FS.ErrnoError(29);   // EIO
     await Promise.all(files.map(async (f) => {
       const size = f.end - f.start;
       const slash = f.filename.lastIndexOf("/");

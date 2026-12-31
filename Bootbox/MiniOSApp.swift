@@ -18,9 +18,14 @@ struct MiniOSApp: App {
     /// service worker. IosnetStart blocks serving, so it runs on a background queue.
     private static func startNetStack() {
         DispatchQueue.global(qos: .userInitiated).async {
-            var err: NSError?
-            IosnetStart("127.0.0.1:8889", &err)
-            if let err = err { NSLog("[netstack] exited: \(err.localizedDescription)") }
+            // It returns only when its socket fails, which iOS may cause while the app is suspended: serve again.
+            // The guest's side reconnects by itself (web/vendor/qemu/netlink.js).
+            while true {
+                var err: NSError?
+                IosnetStart("127.0.0.1:8889", &err)
+                NSLog("[netstack] exited: \(err?.localizedDescription ?? "no error"); starting again")
+                Thread.sleep(forTimeInterval: 0.5)
+            }
         }
     }
 

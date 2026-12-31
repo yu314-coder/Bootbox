@@ -160,6 +160,12 @@ how the cache is kept small.
   block. After 14 minutes of opening apps the page held 5.2 GB and 360 MB of code, and app starts had gone from
   about 8 s to 14-19 s. Now, after 16 minutes: 2.7 GB, 55 MB, and app starts still take 7-10 s (Mac). Present since build 9; Linux
   was not affected.
+- **The network comes back by itself:** the guest had one connection to the app's network service, opened at boot and
+  never again. If it was cut, for example because iOS suspended the app in the background, every address lookup
+  failed until the next boot. The connection is now replaced when it drops, stops answering, or the app returns from
+  the background, and the service itself starts again if it stops. All 64-bit systems and own images; tested on the
+  Mac by cutting, freezing and withdrawing the link. The guest's disk had the same weakness: a read that got no answer
+  in the background left programs hanging after the return; it is now repeated until it succeeds.
 - **Tight loops run faster in Linux and on your own images:** inside a loop the guest's registers
   stay in WebAssembly locals, a jump between blocks compiled together no longer reads its link
   from memory, an indirect jump remembers four targets instead of one, and blocks that use the most time
