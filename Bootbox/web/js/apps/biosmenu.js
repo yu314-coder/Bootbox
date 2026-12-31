@@ -21,7 +21,7 @@
       note: "A full-screen 64-bit (x86_64) Linux desktop: windows (Openbox) + taskbar/clock (tint2), a terminal, a file manager, a web browser (WebKit) and Python 3.12 with pip. Tap Apps (bottom-left) or right-click the desktop for programs; the Benchmarks icon runs CPU-Z, 7-Zip and more. The screen is shown straight from the emulator's memory (no VNC) in full colour, shaped like this screen. Downloaded once (~430 MB), then the guest disk is read straight from this device's storage as needed." },
     { id: "x64pw", name: "Linux (Terminal)", sub: "64-bit Linux console · Python 3.12 + pip · Wine for .exe · internet", icon: "🐍", svg: "terminal", tag: "TERMINAL", dlMB: 294,
       guest: "x64pw", ram: 1536,
-      note: "64-bit (x86_64) Alpine Linux in a terminal — cores 1–8 in UEFI Setup. Python 3.12 + pip, Wine (32 & 64-bit .exe) and real internet. Terminal on the LEFT; the panel on the RIGHT has quick buttons and shows graphical output when you start an X app or a Wine .exe. Downloaded once (~294 MB), then the guest disk is read straight from this device's storage as needed." },
+      note: "64-bit (x86_64) Alpine Linux in a terminal — cores 1–8 in UEFI Setup. Python 3.12 + pip, Wine (32 & 64-bit .exe) and real internet. The panel beside the terminal (below it on an upright iPhone) has quick buttons and shows graphical output when you start an X app or a Wine .exe. Downloaded once (~294 MB), then the guest disk is read straight from this device's storage as needed." },
     { id: "android64", name: "Android", sub: "Android 12 ARM64 · runs ARM apps · GPU-accelerated · quad-core", icon: "🤖", svg: "android", tag: "ANDROID", dlMB: 903,
       guest: "android64", ram: 1024,
       note: "Android 12 for ARM64 (arm64-v8a), so apps with ARM-only native code run. 4 emulated cores; every screen is drawn on the iPad's GPU (Bootbox GPU bridge). It resumes from a snapshot taken at the home screen (Lawnchair launcher, Back / Home / Recents buttons), so it opens in seconds instead of a multi-minute cold boot. Touch the screen directly — touches go straight to Android's touchscreen and a dot shows each finger; ⌨ Keyboard types text. Web (on the home screen) is a browser with tabs that runs inside Android. Downloaded once (~1 GB). No Google Play." },
@@ -77,6 +77,9 @@
   const writeCfg = (o) => { try { VFS.write(CFG, JSON.stringify(Object.assign(readCfg(), o))); } catch (e) {} };
   const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
   const emuCfg = () => { try { return JSON.parse(VFS.read("/Apps/.emulator.json") || "{}"); } catch (e) { return {}; } };
+  // the texts are written for the iPad: name the device they are read on
+  const DEVICE = /iPhone|iPod/.test(navigator.userAgent) ? "iPhone" : "iPad";
+  const dw = (s) => DEVICE === "iPad" ? s : String(s == null ? "" : s).replace(/iPad(?!OS)/g, DEVICE);
   const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const onDevice = () => !!(window.Bridge && Bridge.onDevice);
   const pad2 = n => String(n).padStart(2, "0");
@@ -282,6 +285,11 @@
       @media (max-width:860px){
         .u2-body{grid-template-columns:1fr;grid-template-rows:minmax(0,1fr) auto}
         .u2-help{border-left:none;border-top:1px solid var(--line);max-height:132px;padding:12px 16px;font-size:13px;line-height:1.5}
+        /* a longer explanation: tap it to read all of it, tap again to fold it */
+        .u2-help.cut{overflow:hidden;padding-bottom:26px;cursor:pointer;position:relative}
+        .u2-help.cut::after{content:"More ▴";position:absolute;left:0;right:0;bottom:-1px;padding:20px 16px 9px;text-align:right;color:var(--accent);font-weight:600;
+          background:linear-gradient(rgba(8,14,25,0),#080e19 45%)}
+        .u2-help.cut.all{max-height:52vh;overflow-y:auto;padding-bottom:12px}.u2-help.cut.all::after{content:"Less ▾";position:static;display:block;padding:6px 0 0;background:none}
       }
       /* iPhone sideways: the list needs the height - no help pane, slim header and footer */
       @media (max-height:500px){
@@ -297,7 +305,12 @@
         .fw-foot .fw-dirty{flex:1 0 100%}.fw-foot .fw-dirty:empty{display:none}
         .fw-foot .fw-btn{padding:0 12px;font-size:13.5px;white-space:nowrap;flex:1 1 auto}
         .fw-top{padding-left:14px;padding-right:14px;gap:8px}.fw-brand{gap:7px}
-        .u2-tabs{padding:10px 12px 0}.u2-body{margin:0 12px}
+        /* all six tabs in view: they ran off the right edge, "Save & Exit" was out of sight */
+        .u2-tabs{padding:10px 12px 0;gap:0}.u2-tab{flex:1 1 auto;min-height:42px;padding:0 3px;font-size:12.5px;letter-spacing:-.1px}.u2-body{margin:0 12px;border-radius:0 0 14px 14px}
+        .fw-foot{gap:6px}.fw-foot .fw-btn{min-height:44px;padding:0 9px;font-size:13px;letter-spacing:-.1px}
+        /* a wide control goes under its label instead of squeezing the label into a narrow column */
+        .u2-row{flex-wrap:wrap}.u2-lab{flex:1 1 110px}.u2-step{margin-left:auto;gap:4px}.u2-step .u2-val{min-width:64px}.u2-row .ico{flex:0 0 auto}.u2-step button{width:42px;height:40px}.u2-seg button{min-height:36px}
+        .u2-seg{margin-left:auto}.u2-text,.u2-select{height:40px;flex:1 1 180px;width:auto;max-width:100%}.u2-del{min-height:40px}
         .u2-row{padding:8px 12px;gap:10px}
         .u2-lab small{white-space:normal}
         .u2-seg button{padding:0 9px}
@@ -407,7 +420,12 @@
         .bm-cfg button:hover{background:#10243d}
         /* iPhone: upright = tighter paddings; sideways (short) = one-line rows, no help text, so all systems fit */
         @media (max-width:520px){.bm-top{padding:9px 14px;font-size:12px}.bm-right{display:none}.bm-mid{padding:10px;gap:8px}
-          .bm-row{gap:10px;padding:10px}.bm-foot{padding:9px 12px;gap:8px}.bm-btn{padding:9px 12px}.bm-note{max-height:96px}}
+          .bm-row{gap:10px;padding:10px}.bm-foot{padding:9px 12px;gap:8px;flex-wrap:wrap}.bm-btn{padding:9px 12px;min-height:44px}
+          .bm-cfg{gap:8px;font-size:11.5px}.bm-cfg button{min-height:36px;padding:5px 12px}.bm-keys .kb{display:none}.bm-keys{text-align:center}
+          .bm-foot .bm-grow{display:none}.bm-foot .bm-free,.bm-foot .bm-count{flex:1 0 100%;text-align:center}.bm-foot .bm-free:empty,.bm-foot .bm-count:empty{display:none}
+          .bm-foot #bm-setup{flex:1 0 auto}.bm-foot #bm-boot{flex:2 1 auto}}
+        /* upright and tall enough: the whole description, never cut mid-sentence */
+        @media (max-width:520px) and (min-height:640px){.bm-note{max-height:34vh;font-size:12px}}
         @media (max-height:500px){.bm-top{padding:6px 14px}.bm-mid{padding:6px 10px;gap:6px;justify-content:flex-start}
           .bm-boxhead{display:none}.bm-row{padding:7px 12px}.bm-row .nm .sub{display:none}.bm-note,.bm-keys{display:none}.bm-foot{padding:7px 14px}}
         /* iPhone: a download / decompress in progress (or its error) moves to the top of the screen, where it
@@ -428,7 +446,7 @@
           </div>
           <div class="bm-cfg" id="bm-cfg"></div>
           <div class="bm-note" id="bm-note"></div>
-          <div class="bm-keys">Tap a system to select it · tap it again (or Boot) to start &nbsp;·&nbsp; keyboard: ↑ ↓ ⏎, S = setup</div>
+          <div class="bm-keys">Tap a system to select it · tap it again (or Boot) to start<span class="kb"> &nbsp;·&nbsp; keyboard: ↑ ↓ ⏎, S = setup</span></div>
         </div>
         <div class="bm-foot">
           <span class="bm-count" id="bm-count"></span>
@@ -486,7 +504,7 @@
         listEl.appendChild(row);
       });
       const e = entries[sel] || {};
-      if (!busy) { noteEl.textContent = e.note || ""; const b = container.querySelector(".bm"); if (b) b.classList.remove("msg"); }
+      if (!busy) { noteEl.textContent = dw(e.note || ""); const b = container.querySelector(".bm"); if (b) b.classList.remove("msg"); }
       cfgEl.innerHTML = e.name ? `<span>⚙ ${esc(cfgLine(e))}</span><button id="bm-cfgbtn">Change</button>` : "";
       const cb = cfgEl.querySelector("#bm-cfgbtn");
       if (cb) cb.onclick = () => { cancelAuto(); hooks.onSetup && hooks.onSetup({ tab: 1 }); };
@@ -875,6 +893,7 @@
     const tabsEl = container.querySelector("#u-tabs");
     const panelEl = container.querySelector("#u-panel");
     const helpEl = container.querySelector("#u-help");
+    helpEl.addEventListener("click", () => { if (helpEl.classList.contains("cut")) { helpEl.classList.toggle("all"); helpEl.scrollTop = 0; } });
     const alive = () => !!container.querySelector("#u-panel");
     container.querySelector("#u-save").onclick = () => doAction("save");
     container.querySelector("#u-discard").onclick = () => doAction("discard");
@@ -897,10 +916,13 @@
 
     function setHelp(f) {
       if (f && f.help) {
-        helpEl.innerHTML = "<b>" + esc(f.label) + "</b>" + esc(f.help);
+        helpEl.innerHTML = "<b>" + esc(dw(f.label)) + "</b>" + esc(dw(f.help));
       } else {
         helpEl.innerHTML = "<b>Bootbox Setup</b>Tap a setting to change it. Changes apply when you <b style='display:inline;font-size:inherit'>Save &amp; Exit</b>.";
       }
+      helpEl.classList.remove("cut", "all");
+      if (helpEl.scrollHeight > helpEl.clientHeight + 4) helpEl.classList.add("cut");
+      helpEl.scrollTop = 0;
     }
 
     const getV = (f) => s[f.key];
@@ -954,7 +976,7 @@
         const cls = f.t === "action" ? "act" + (f.danger ? " danger" : "") : f.t;
         html += `<div class="u2-row ${cls}${i === focIdx ? " foc" : ""}" data-i="${i}">
           ${f.icon ? `<span class="bm2-ic" style="width:34px;height:34px;border-radius:9px">${icon(f.icon)}</span>` : ""}
-          <span class="u2-lab"><b>${esc(f.label)}</b>${f.sub ? `<small>${esc(f.sub)}</small>` : ""}</span>
+          <span class="u2-lab"><b>${esc(dw(f.label))}</b>${f.sub ? `<small>${esc(dw(f.sub))}</small>` : ""}</span>
           ${control(f)}</div>`;
       });
       close();

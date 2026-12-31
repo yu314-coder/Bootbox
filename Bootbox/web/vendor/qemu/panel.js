@@ -16,6 +16,7 @@
  *   isGuiActive(), setGuiStatus(text) }
  */
 (function () {
+  var DEV = /iPhone|iPod/.test(navigator.userAgent) ? "iPhone" : "iPad";   // the device named in the texts
   function injectStyleOnce() {
     if (document.getElementById("q64-style")) return;
     var st = document.createElement("style");
@@ -31,12 +32,22 @@
       ".q64-panel.collapsed{flex-basis:30px;width:30px}" +
       /* iPhone (emulator.js sets .bb-phone): upright = console on top, panel below; sideways = narrower panel */
       ".q64-panel.q64-desk .q64-hd{display:none}" +   /* desktop mode: the header is empty */
-      "@media (orientation:portrait){.bb-phone .q64-wrap{flex-direction:column}" +
+      "@media (orientation:portrait),(max-width:500px){.bb-phone .q64-wrap{flex-direction:column}" +
       ".bb-phone .q64-term{width:100%;height:auto;flex:1 1 0;min-height:0}" +
       ".bb-phone .q64-panel{width:100%;height:auto;flex:0 0 54%;border-left:none;border-top:1px solid #20283a}" +
       ".bb-phone .q64-panel.gui-active{width:100%;flex-basis:54%}" +
-      ".bb-phone .q64-panel.collapsed{width:100%;flex-basis:35px}}" +
-      "@media (orientation:landscape){.bb-phone .q64-panel{width:54%;flex-basis:54%}" +
+      /* the on-screen keyboard is open (emulator.js sets .bb-osk; .bb-kbd = the system keyboard, typing into the console): the console was one line high, so typing was
+         blind. The command panel folds to its tabs; an app window or the file list gets most of the room. */
+      ".bb-osk.bb-phone .q64-panel:not(.q64-desk){flex-basis:72%}" +
+      ".bb-osk.bb-phone .q64-panel:not(.q64-desk):has(.q64-tab[data-tab=console].on){flex-basis:43px;overflow:hidden}" +
+      ".bb-phone .q64-panel.collapsed,.bb-osk.bb-phone .q64-panel.collapsed{width:100%;flex-basis:43px}" +
+      ".bb-phone .q64-hd{height:42px}.bb-phone .q64-tab{height:32px;padding:0 11px;font-size:12px}.bb-phone .q64-tg{width:36px;height:32px}" +
+      "@media (max-height:560px){" +   /* the system keyboard is up (a focused console alone also sets .bb-kbd) */
+      ".bb-kbd.bb-phone .q64-panel:not(.q64-desk){flex-basis:72%}" +
+      ".bb-kbd.bb-phone .q64-panel:not(.q64-desk):has(.q64-tab[data-tab=console].on){flex-basis:43px;overflow:hidden}" +
+      ".bb-phone .q64-inp:focus-within~.q64-grid{display:none}}" +   /* typing a command: its output instead of the buttons */
+      ".bb-phone .q64-qb{height:36px}.bb-phone .q64-fbtn{height:36px;min-width:36px}}" +
+      "@media (orientation:landscape) and (min-width:501px){.bb-phone .q64-panel{width:54%;flex-basis:54%}" +
       ".bb-phone .q64-panel.gui-active{width:54%;flex-basis:54%}" +
       ".bb-phone .q64-panel.collapsed{width:30px;flex-basis:30px}}" +
       ".q64-panel.collapsed .q64-body,.q64-panel.collapsed .q64-tabs{display:none}" +
@@ -142,6 +153,13 @@
     // the terminal to type commands).
     var kbdTarget = (mode === "desktop") ? "gui" : "term";
     injectStyleOnce();
+    // the system keyboard is up for the console (not for the command box): the panel folds, see .bb-kbd
+    if (!window.__bbKbdWatch) {
+      window.__bbKbdWatch = true;
+      var kbdFor = function (t) { return !!(t && t.closest && (t.id === "kbd-capture" || t.closest(".q64-term"))); };
+      document.addEventListener("focusin", function (e) { document.documentElement.classList.toggle("bb-kbd", kbdFor(e.target)); });
+      document.addEventListener("focusout", function (e) { if (!kbdFor(e.relatedTarget)) document.documentElement.classList.remove("bb-kbd"); });
+    }
     Array.prototype.forEach.call(sc.children, function (c) { if (c.id !== "kbd-capture") c.style.display = "none"; });
     sc.style.display = "block";
     sc.style.alignItems = "stretch";
@@ -167,7 +185,7 @@
       '</div>' +
       '<div class="q64-gui"><div class="q64-guimsg">Tap 🖥️ GUI after the guest boots. The Linux desktop comes up ~20–40s after the # prompt.</div></div>' +
       '<div class="q64-files">' +
-      '<div class="q64-fbar"><button class="q64-fbtn q64-fup" title="Up">‹</button><div class="q64-fpath">/</div><button class="q64-fbtn q64-fsend" title="Copy a file from the iPad (Files app → Bootbox) into this folder">⬆ From iPad</button><button class="q64-fbtn q64-fref" title="Refresh">⟳</button></div>' +
+      '<div class="q64-fbar"><button class="q64-fbtn q64-fup" title="Up">‹</button><div class="q64-fpath">/</div><button class="q64-fbtn q64-fsend" title="Copy a file from the ' + DEV + ' (Files app → Bootbox) into this folder">⬆ From ' + DEV + '</button><button class="q64-fbtn q64-fref" title="Refresh">⟳</button></div>' +
       '<div class="q64-flist"><div class="q64-fmsg">Open after the guest boots.</div></div>' +
       '<div class="q64-fview"><div class="q64-fbar"><button class="q64-fbtn q64-fclose">‹ Files</button><div class="q64-fpath q64-fvname"></div></div><pre></pre></div>' +
       '</div>' +
@@ -505,7 +523,7 @@
         '<span class="q64-fic">' + icon + "</span>" +
         '<span class="q64-fnm">' + esc(name) + "</span>" +
         (size ? '<span class="q64-fsz">' + esc(size) + "</span>" : "") +
-        (isDir ? "" : '<button class="q64-fbtn q64-fdl" title="Save to the iPad (Files app → Bootbox)">⬇</button>') +
+        (isDir ? "" : '<button class="q64-fbtn q64-fdl" title="Save to the ' + DEV + ' (Files app → Bootbox)">⬇</button>') +
         '<button class="q64-fbtn q64-frm" title="Delete">🗑</button>' +
         (isDir ? '<span class="q64-fch">›</span>' : "") +
         "</div>";
@@ -549,14 +567,14 @@
     function pRes(u) { return (u.indexOf("vmres://") === 0 && location.protocol === "http:") ? location.origin + "/vmres/" + u.slice(8) : u; }
     async function uploadFromIpad() {
       if (!shareFs || !shareFs.write) { fmsg("Upload needs a running 64-bit guest (wait for the # prompt)."); return; }
-      fmsg("Reading the iPad Bootbox folder …");
+      fmsg("Reading the " + DEV + " Bootbox folder …");
       var names = [];
       try {
         var r = await (window.Bridge ? Bridge.call("binary", "list") : null);
         names = Array.isArray(r) ? r : (r && r.result) || [];
       } catch (e) {}
       names = names.filter(function (n) { return n && n.charAt(0) !== "." && !/\.part$/i.test(n); });
-      if (!names.length) { fmsg("No files in the iPad Bootbox folder. Add some in the Files app (On My iPad → Bootbox), then tap ⬆ From iPad again."); return; }
+      if (!names.length) { fmsg("No files in the " + DEV + " Bootbox folder. Add some in the Files app (On My " + DEV + " → Bootbox), then tap ⬆ From " + DEV + " again."); return; }
       // In-panel picker — window.prompt() is blocked/unreliable in WKWebView, so the old chooser never
       // appeared → "upload cannot work". Render the iPad files as tappable rows instead.
       var html = '<div class="q64-fmsg">Tap a file to copy into ' + esc(curDir) + ' (⟳ to cancel):</div>';
@@ -569,10 +587,10 @@
       });
     }
     async function doUpload(pick) {
-      fmsg("Copying " + pick + " from the iPad …");
+      fmsg("Copying " + pick + " from the " + DEV + " …");
       try {
         var resp = await fetch(pRes("vmres://iso/" + pick));
-        if (!resp.ok) throw new Error("HTTP " + resp.status + " reading it from the iPad");
+        if (!resp.ok) throw new Error("HTTP " + resp.status + " reading it from the " + DEV + "");
         var bytes = new Uint8Array(await resp.arrayBuffer());
         if (!shareFs.write(pick, bytes)) throw new Error("share write failed");
         var qsrc = "'/share/" + pick.replace(/'/g, "'\\''") + "'";

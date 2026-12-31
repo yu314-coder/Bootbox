@@ -1270,7 +1270,8 @@
             .emu-osk button:active{background:#33333d}
             .emu-osk button.m{background:#15151b;color:#aab}
             .emu-osk button.m.on{background:#b45309;border-color:#d97706;color:#fff}
-            @media (max-width:560px){.emu-osk{gap:4px;padding:4px 3px 1px}.emu-osk .r{gap:3px}.emu-osk button{height:34px;font-size:11px;border-radius:5px}}
+            @media (max-width:560px){.emu-osk{gap:4px;padding:4px 3px 1px}.emu-osk .r{gap:3px}.emu-osk button{height:40px;font-size:15px;border-radius:5px}
+              .emu-osk button.t{font-size:10.5px;letter-spacing:-.3px}}
             .emu-status{height:28px;display:flex;align-items:center;padding:0 max(12px,env(safe-area-inset-left));font-size:12px;color:#8b9cb9;
               background:#070c16;border-top:1px solid #1a2840;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
               font-family:"Cascadia Mono",Consolas,monospace}
@@ -1289,6 +1290,17 @@
             .phone.more .emu-bar #more{background:#1b6fdb;border-color:#3d93f5}
             .phone .emu-keys{padding:5px 6px;gap:5px}
             .phone .emu-keys .kbtn{height:32px;padding:0 10px;min-width:38px}
+            /* upright: two full rows, nothing off the right edge (the ☰ button - the way back to the boot menu - and
+               the arrows were): tools above, keys below; with the on-screen keyboard open its own keys do the lower row. */
+            @media (max-width:500px){
+              .phone .emu-keys{flex-wrap:wrap;overflow-x:visible}
+              .phone .emu-keys .kbtn{flex:1 1 auto;min-width:0;height:40px;padding:0 6px}
+              .phone .emu-keys .tool{order:-2}
+              .phone .emu-keys .brk{order:-1;flex:0 0 100% !important;height:0}
+              .phone .emu-keys.osk .kbtn:not(.tool),.phone .emu-keys.osk .brk{display:none}
+              .phone .emu-bar .e-btn,.phone .emu-bar .e-sel,.phone .emu-bar .e-in{height:38px}
+              .phone .emu-bar .sep{display:none}
+            }
             .emu-root.full .emu-bar{display:none}
             .emu-keys .kbtn.on2{background:#0067c0;border-color:#1f86e0;color:#fff}
             @media (max-height:500px){.phone .emu-status{display:none}
@@ -1355,16 +1367,16 @@
           </div>
           <div class="emu-osk" id="emu-osk"></div>
           <div class="emu-keys" id="emu-keys">
-            <button class="kbtn primary" id="kosk" data-k="osk" title="Show / hide the on-screen PC keyboard">⌨ Keyboard</button>
-            <button class="kbtn" data-k="kbd" title="Type with the iPad / iPhone system keyboard">Aa <span class="wide">System keyboard</span></button>
+            <button class="kbtn tool primary" id="kosk" data-k="osk" title="Show / hide the on-screen PC keyboard">⌨ Keyboard</button>
+            <button class="kbtn tool" data-k="kbd" title="Type with the iPad / iPhone system keyboard">Aa <span class="wide">System keyboard</span></button>
             <button class="kbtn" data-k="esc">Esc</button>
             <button class="kbtn" data-k="tab">Tab</button>
             <button class="kbtn" id="kctrl" data-k="ctrl">Ctrl</button>
             <button class="kbtn" data-k="ctrlc">^C</button>
-            <button class="kbtn" id="kzoom" data-k="zoom" title="Zoom the guest screen: 1× → 1.5× → 2× → 3×">🔍</button>
-            <button class="kbtn" id="kfull" data-k="full" title="Show / hide the top bar (boot menu, stop, save, share, cores)">☰ <span class="wide">Top bar</span></button>
-            <button class="kbtn" id="kfiles" data-k="files" style="display:none" title="Move files between this system and the iPad">📂 <span class="wide">Files</span></button>
-            <span style="flex:1"></span>
+            <button class="kbtn tool" id="kzoom" data-k="zoom" title="Zoom the guest screen: 1× → 1.5× → 2× → 3×">🔍</button>
+            <button class="kbtn tool" id="kfull" data-k="full" title="Show / hide the top bar (boot menu, stop, save, share, cores)">☰ <span class="wide">Top bar</span></button>
+            <button class="kbtn tool" id="kfiles" data-k="files" style="display:none" title="Move files between this system and the iPad">📂 <span class="wide">Files</span></button>
+            <span class="brk" style="flex:1"></span>
             <button class="kbtn" data-k="left">←</button>
             <button class="kbtn" data-k="up">↑</button>
             <button class="kbtn" data-k="down">↓</button>
@@ -1377,6 +1389,7 @@
         const root = body.querySelector(".emu-root");
         // The top bar starts hidden (it took room from the guest screen); "☰ Top bar" in the key bar shows it.
         root.classList.add("full");
+        document.documentElement.classList.remove("bb-osk");   // the keyboard starts closed
         const fitPhone = () => {
           if (!root.isConnected) { window.removeEventListener("resize", fitPhone); return; }
           const p = Math.min(window.innerWidth, window.innerHeight) <= 500;
@@ -1836,7 +1849,7 @@
             if (!window.QEMU_PANEL) {
               await new Promise((res, rej) => {
                 const s = document.createElement("script");
-                s.src = "vendor/qemu/panel.js?v=116";
+                s.src = "vendor/qemu/panel.js?v=117";
                 s.onload = res; s.onerror = () => rej(new Error("missing QEMU panel"));
                 document.head.appendChild(s);
               });
@@ -2292,10 +2305,10 @@
             const SPK = {
               Esc: { ks: 0xff1b, sc: [0x01], ansi: "\x1b" }, Bksp: { label: "⌫", w: 1.7, ks: 0xff08, sc: [0x0E], ansi: "\x7f" },
               Tab: { w: 1.5, ks: 0xff09, sc: [0x0F], ansi: "\t" }, Enter: { w: 1.9, ks: 0xff0d, sc: [0x1C], ansi: "\r" },
-              Space: { label: " ", w: 5, ch: " ", sh: " ", sc: [0x39] }, Del: { ks: 0xffff, sc: [0xE0, 0x53], ansi: "\x1b[3~" },
-              Ins: { ks: 0xff63, sc: [0xE0, 0x52], ansi: "\x1b[2~" }, Home: { ks: 0xff50, sc: [0xE0, 0x47], ansi: "\x1b[H" },
-              End: { ks: 0xff57, sc: [0xE0, 0x4F], ansi: "\x1b[F" }, PgUp: { ks: 0xff55, sc: [0xE0, 0x49], ansi: "\x1b[5~" },
-              PgDn: { ks: 0xff56, sc: [0xE0, 0x51], ansi: "\x1b[6~" },
+              Space: { label: " ", w: 4, ch: " ", sh: " ", sc: [0x39] }, Del: { ks: 0xffff, sc: [0xE0, 0x53], ansi: "\x1b[3~" },
+              Ins: { ks: 0xff63, sc: [0xE0, 0x52], ansi: "\x1b[2~" }, Home: { w: 1.25, ks: 0xff50, sc: [0xE0, 0x47], ansi: "\x1b[H" },
+              End: { w: 1.25, ks: 0xff57, sc: [0xE0, 0x4F], ansi: "\x1b[F" }, PgUp: { w: 1.25, ks: 0xff55, sc: [0xE0, 0x49], ansi: "\x1b[5~" },
+              PgDn: { w: 1.25, ks: 0xff56, sc: [0xE0, 0x51], ansi: "\x1b[6~" },
               Up: { label: "↑", ks: 0xff52, sc: [0xE0, 0x48], arrow: "ArrowUp" }, Down: { label: "↓", ks: 0xff54, sc: [0xE0, 0x50], arrow: "ArrowDown" },
               Left: { label: "←", ks: 0xff51, sc: [0xE0, 0x4B], arrow: "ArrowLeft" }, Right: { label: "→", ks: 0xff53, sc: [0xE0, 0x4D], arrow: "ArrowRight" },
               Shift: { mod: "shift", w: 2.1 }, Ctrl: { mod: "ctrl", w: 1.3 }, Alt: { mod: "alt", w: 1.2 }, Win: { mod: "win", label: "❖", w: 1.2 },
@@ -2313,7 +2326,7 @@
             const defs = [];
             osk.innerHTML = ROWS.map((row) => '<div class="r">' + row.map((name) => {
               const d = SPK[name] || chKey(name); d.name = name; defs.push(d);
-              return '<button data-o="' + (defs.length - 1) + '" class="' + (d.mod ? "m" : "") + '" style="flex-grow:' + (d.w || 1) + '"></button>';
+              return '<button data-o="' + (defs.length - 1) + '" class="' + (d.mod ? "m" : "") + (d.ch == null && (d.label || name).length > 1 ? " t" : "") + '" style="flex-grow:' + (d.w || 1) + '"></button>';
             }).join("") + "</div>").join("");
             const btns = Array.from(osk.querySelectorAll("button"));
             const paint = () => btns.forEach((b) => {
@@ -2359,7 +2372,9 @@
             toggleOsk = () => {
               const open = osk.classList.toggle("open");
               if (oskBtn) oskBtn.classList.toggle("on", open);
-              try { status.textContent = open ? "On-screen keyboard: on (Shift / Ctrl / Alt / ❖ apply to the next key)" : "On-screen keyboard: off"; } catch (e) {}
+              if (keysBar) keysBar.classList.toggle("osk", open);
+              document.documentElement.classList.toggle("bb-osk", open);   // (panel.js: the console keeps its room)
+              try { status.textContent = open ? (root.classList.contains("phone") ? "Shift / Ctrl / Alt / ❖ apply to the next key" : "On-screen keyboard: on (Shift / Ctrl / Alt / ❖ apply to the next key)") : "On-screen keyboard: off"; } catch (e) {}
               try { window.dispatchEvent(new Event("resize")); } catch (e) {}   // the screen area shrank / grew
               refit();
             };

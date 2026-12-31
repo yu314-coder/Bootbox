@@ -10,6 +10,7 @@ html, body {
   overflow: hidden; background: #000;
   font-family: "Segoe UI", -apple-system, system-ui, sans-serif;
   -webkit-user-select: none; user-select: none;
+  -webkit-text-size-adjust: 100%; text-size-adjust: 100%;   /* iPhone sideways: Safari enlarged some of the texts */
 }
 
 #machine { position: fixed; inset: 0; background: #000; }
