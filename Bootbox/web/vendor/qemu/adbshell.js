@@ -83,7 +83,9 @@
         maxData = Math.min(MAX_PAYLOAD, a1 || 4096);
         v2 = /features=[^;]*\bshell_v2\b/.test(banner);
         onStatus("connected to Android (" + (v2 ? "pty shell" : "legacy shell") + ")");
-        const svc = v2 ? "shell,v2,TERM=xterm-256color,pty:" : "shell:";
+        // opts.command: run it and end, without a terminal. (Typing it into a new shell can lose it: the shell throws
+        // away what arrived before it had set up its line editor.)
+        const svc = opts.command ? (v2 ? "shell,v2,raw:" : "shell:") + opts.command : v2 ? "shell,v2,TERM=xterm-256color,pty:" : "shell:";
         send(A_OPEN, LOCAL, 0, enc.encode(svc + "\0"));
       } else if (cmd === A_AUTH) {
         onStatus("Android asked for adb authorization (this image should not) - can't open a shell");
@@ -91,7 +93,7 @@
       } else if (cmd === A_OKAY) {
         if (!ready) {
           remote = a0; ready = true;
-          resizePending = v2;   // the pty starts at 80x24: send the real size first
+          resizePending = v2 && !opts.command;   // the pty starts at 80x24: send the real size first
           pump();
         } else { writing = false; pump(); }
       } else if (cmd === A_WRTE) {

@@ -1022,27 +1022,42 @@
   // Android compiles its apps ten minutes after boot (jobs 801 and 800), and the saved state is about that
   // old, so the compile began a minute into every start; and the image's own clock helper, which looks for a
   // new time every five seconds and has nothing left to do once the time and the route are set here.
+  // First of all it renews Android's random numbers: every start continues the same saved state, and the kernel
+  // would go on from it for up to five minutes. Fresh bytes from this device go into /dev/urandom, and RESEED, a
+  // 173-byte ARM64 program, asks the kernel to use them now (ioctl RNDRESEEDCRNG).
+  const RESEED = "f0VMRgIBAQAAAAAAAAAAAAIAtwABAAAAeAABAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAEAAOAABAAAAAAAAAAEAAAAFAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAArQAAAAAAAACtAAAAAAAAAAAQAAAAAAAAYAyAkiEBABBCAIDSCAeA0gEAANThQIrSqAOA0gEAANSoC4DSAQAA1C9kZXYvdXJhbmRvbQA=";
   function androidDeveloperOptions() {
+    const seed = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
     let tries = 0, done = false;
     const attempt = async () => {
       if (done || ++tries > 20) return;
       try { await loadScriptOnce("vendor/qemu/adbshell.js"); } catch (e) { console.log("[dev] " + e); return; }
       if (!window.BootboxAdb) { setTimeout(attempt, 3000); return; }
-      let out = "", s = null, ended = false, connected = false;
+      let out = "", s = null, ended = false, connected = false, timeSent = false;
       const dec = new TextDecoder();
       // one retry per attempt, whichever way it ends (closed, refused, or no answer at all: a connection
       // opened while Android is still resuming from its snapshot is never answered)
-      const again = () => { if (ended) return; ended = true; try { s && s.close(); } catch (e) {} if (!done) setTimeout(attempt, 8000); };
-      s = window.BootboxAdb.open(NET_BASE + "/adb", { cols: 1000, rows: 24,
-        onStatus: (t) => { if (/^connected/.test(t)) { connected = true; setTimeout(() => { try { s && s.write("ip route add default via 192.168.127.1 dev eth0 2>/dev/null; date @" + Math.floor(Date.now() / 1000) + " >/dev/null; for j in 801 800; do cmd jobscheduler cancel android $j; done >/dev/null 2>&1; stop bootbox-clock; settings put global development_settings_enabled 1 && echo bbdev-ok; exit\n"); } catch (e) {} }, 500); } },
-        onData: (u8) => { out += dec.decode(u8); if (!done && /bbdev-ok\r?\n/.test(out.replace(/echo bbdev-ok/g, ""))) { done = true; console.log("[dev] Android developer options enabled (try " + tries + ")"); } },
+      const again = () => { if (ended) return; ended = true; try { s && s.close(); } catch (e) {} if (!done) setTimeout(attempt, connected ? 5000 : 500); };
+      const command = "cd /data/local/tmp; echo " + seed + " >/dev/urandom; echo " + RESEED + " | base64 -d >.rs; chmod 700 .rs; ./.rs && echo bbseed-ok; rm .rs; " +
+        "ip route add default via 192.168.127.1 dev eth0 2>/dev/null; echo bbclock; read T && date @$T >/dev/null && echo bbtime-ok; " +
+        "for j in 801 800; do cmd jobscheduler cancel android $j; done >/dev/null 2>&1; stop bootbox-clock; " +
+        "settings put global development_settings_enabled 1 && echo bbdev-ok";
+      const say = { "bbseed-ok": "random numbers renewed", "bbtime-ok": "clock and network route set", "bbdev-ok": "developer options enabled" };
+      s = window.BootboxAdb.open(NET_BASE + "/adb", { command,
+        onStatus: (t) => { if (/^connected/.test(t)) { connected = true; console.log("[dev] Android answers (try " + tries + ")"); } },
+        onData: (u8) => {
+          out += dec.decode(u8);
+          // the time is sent when Android is about to set it: a busy device can take many seconds to get there
+          if (!timeSent && out.includes("bbclock")) { timeSent = true; s.write(Math.round(Date.now() / 1000) + "\n"); }
+          for (const k in say) if (out.includes(k)) { console.log("[dev] Android: " + say[k] + " (try " + tries + ")"); delete say[k]; if (k === "bbdev-ok") done = true; }
+        },
         onExit: () => again(),
       });
       if (!s) { again(); return; }
-      setTimeout(() => { if (!connected) again(); }, 6000);      // adbd not up yet
-      setTimeout(() => { if (!done) again(); }, 60000);          // connected but the command never finished
+      setTimeout(() => { if (!connected) again(); }, 20000);      // adbd not up yet
+      setTimeout(() => { if (!done) again(); }, 240000);         // connected but never finished (ending it stops the command, so not while it is only slow)
     };
-    setTimeout(attempt, 15000);
+    setTimeout(attempt, 500);   // (called once the screen is there)
   }
 
   function installAndroidShell(panel) {
@@ -1939,6 +1954,7 @@
               try { if (window.Bridge && Bridge.onDevice) Bridge.call("system", "guestState", { name: g.name, phase }).catch(() => {}); } catch (e) {}
             };
             guestState("starting");
+            let androidSet = false;
             let guestPhase = "";   // the start-up card's current step
             console.log("[engine] full speed: " + JSON.stringify(fullSpeed));
             // Wasm tail calls (the engine's TB-to-TB chaining) crash the page on the iPad (iPadOS 27.2
@@ -1998,7 +2014,10 @@
                 if (step && step.label !== guestPhase) guestState(guestPhase = step.label);
                 try { panel64.setGuiStatus(t, info); } catch (e) {}
               } : undefined,
-              onScreen: () => guestState("running"),   // the guest's picture is on the screen
+              onScreen: () => {
+                guestState("running");
+                if (g.android && !androidSet) { androidSet = true; try { androidDeveloperOptions(); } catch (e) { console.log("[dev] " + e); } }
+              },   // the guest's picture is on the screen
               appsKey: g.id === "x64pwd",   // desktop panel's Apps button -> openbox's menu key (run.js installAppsKey)
               // Desktop v14+: Linux's Web opens pages in the app's native Browser (the iPad's own WebKit,
               // ~300x the emulated one). run.js writes /share/.bootbox/native-web for the guest's launcher
@@ -2024,7 +2043,6 @@
                 if (g.gui) {   // full-screen desktop/Android guest
                   try { panel64.showGui(); } catch (e) {}   // the desktop IS the GUI → connect immediately
                   if (g.android) { try { installAndroidShell(panel64); } catch (e) { console.log("[shell] " + e); } }
-                  if (g.android) { try { androidDeveloperOptions(); } catch (e) { console.log("[dev] " + e); } }
                   status.textContent = g.pc
                     ? "Running — " + g.name + " as a PC with " + (window.__q64Smp || 2) + " cores. Changes to a disk image last until the guest stops."
                     : g.android
