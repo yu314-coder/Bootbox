@@ -523,9 +523,12 @@
         const mx = src.match(/maximum:(\d+|INITIAL_MEMORY\/65536),shared:true/);
         if (ini && mx) {
           const base = ini / 65536, maxPages = /^INITIAL/.test(mx[1]) ? base : +mx[1];
-          // opts.initialMemoryMB: start the memory that big, so it never has to grow while the guest
-          // boots (untouched pages cost nothing). Falls back to the engine's own size if refused.
-          let pages = Math.min(maxPages, Math.max(base, Math.ceil((+opts.initialMemoryMB || 0) * 16)));
+          // Start with all the memory the engine will need: the guest's and about 600 MB. Pages that are there from
+          // the start cost nothing until they are used, but WebKit on iOS fills every part added later with zeroes,
+          // and that counts as used: 350 MB before the guest ran (a page may use 2 GB on an iPhone). Falls back to
+          // the engine's own size if refused.
+          const wanted = +opts.initialMemoryMB || (+opts.ram ? +opts.ram + 640 : 0);
+          let pages = Math.min(maxPages, Math.max(base, Math.ceil(wanted * 16)));
           for (let i = 0; ; i++) {
             try { Module.wasmMemory = new WebAssembly.Memory({ initial: pages, maximum: maxPages, shared: true }); break; }
             catch (e) {
@@ -624,7 +627,7 @@
       let t = "";
       try {
         const p = self.BootboxLazyPack && self.BootboxLazyPack.progress();
-        if (p && p.snapshot && p.snapshot.read < p.snapshot.size) t = " Loading the saved state: " + Math.floor(100 * p.snapshot.read / p.snapshot.size) + "%.";
+        if (p && p.snapshot && p.snapshot.read > 0 && p.snapshot.read < p.snapshot.size) t = " Loading the saved state: " + Math.floor(100 * p.snapshot.read / p.snapshot.size) + "%.";
         else if (p && p.fetched) t = " Guest data loaded so far: " + Math.round(p.fetched / 1048576) + " MB.";
       } catch (e) {}
       return t + " (" + Math.round((Date.now() - guiT0) / 1000) + " s)";

@@ -152,5 +152,19 @@
   "size": 930086464,
   "loadjs": "guest-index/android-phone1.files.json",
   "notes": "ARM64 Android 12 with 768 MB, for iPhones"
+ },
+ {
+  "guest": "linux-desktop-phone",
+  "v": 1,
+  "api": 2,
+  "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-phone1/qemu-desktop30p-rootfs.data.gz",
+  "name": "qemu-desktop30p-rootfs-1416179358.data.gz",
+  "size": 473933781,
+  "loadjs": "guest-index/linux-desktop-phone1.files.json",
+  "resume": {
+   "ram": 896,
+   "cpus": 4
+  },
+  "notes": "The Linux desktop for iPhones: 896 MB, and there in seconds"
  }
 ]

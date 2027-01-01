@@ -712,6 +712,64 @@
     ],
     "notes": "ARM64 Android 12 with 768 MB, for iPhones"
    }
+  ],
+  "linux-desktop-phone": [
+   {
+    "v": 1,
+    "api": 2,
+    "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-phone1/qemu-desktop30p-rootfs.data.gz",
+    "name": "qemu-desktop30p-rootfs-1416179358.data.gz",
+    "size": 473933781,
+    "mb": 474,
+    "rawSize": 1416179358,
+    "files": [
+     {
+      "filename": "/pack/bios-256k.bin",
+      "start": 0,
+      "end": 262144
+     },
+     {
+      "filename": "/pack/bzImage",
+      "start": 262144,
+      "end": 4612096
+     },
+     {
+      "filename": "/pack/efi-virtio.rom",
+      "start": 4612096,
+      "end": 4772864
+     },
+     {
+      "filename": "/pack/kvmvapic.bin",
+      "start": 4772864,
+      "end": 4782080
+     },
+     {
+      "filename": "/pack/linuxboot_dma.bin",
+      "start": 4782080,
+      "end": 4783616
+     },
+     {
+      "filename": "/pack/rootfs.bin",
+      "start": 4783616,
+      "end": 1249560064
+     },
+     {
+      "filename": "/pack/vgabios-stdvga.bin",
+      "start": 1249560064,
+      "end": 1249599488
+     },
+     {
+      "filename": "/pack/vm.state",
+      "start": 1249599488,
+      "end": 1416179358
+     }
+    ],
+    "resume": {
+     "ram": 896,
+     "cpus": 4
+    },
+    "notes": "The Linux desktop for iPhones: 896 MB, and there in seconds"
+   }
   ]
  }
 }

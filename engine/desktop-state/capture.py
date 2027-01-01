@@ -1,16 +1,18 @@
 #!/usr/bin/env python3
-"""capture.py QEMU PACK XRANDR OUT : starts the Linux desktop natively and saves the running machine, which the app continues
+"""capture.py QEMU PACK XRANDR OUT [RAM] [CORES] : starts the Linux desktop natively and saves the running machine, which the app continues
 
 QEMU    qemu-system-x86_64 8.2.0 for this computer, built from ../qemu-wasm's sources with hw/misc/bbgpu.c and without the
         9p migration blocker (helper.sh disconnects the shared folders before the state is saved)
 PACK    writable folder with the files of the desktop image (bios-256k.bin, bzImage, rootfs.bin, ...)
 XRANDR  an xrandr program for the guest (Alpine 3.20, x86_64)
+RAM     the guest's memory in MB: 1536, or 896 for the image iPhones get
+CORES   8, or 4 for iPhones (fewer are possible when it continues, more are not)
 
 The devices, their order, the memory size and the processor features must be the ones run.js gives the app's machine.
 """
 import atexit, json, os, re, shutil, socket, subprocess, sys, tempfile, threading, time
 qemu, pack, xrandr, out = [os.path.abspath(a) for a in sys.argv[1:5]]
-CORES, RAM, SETTLE = "8", "1536M", 35
+RAM, CORES, SETTLE = (sys.argv[5] if len(sys.argv) > 5 else "1536") + "M", sys.argv[6] if len(sys.argv) > 6 else "8", 35
 here = os.path.dirname(os.path.abspath(__file__)); tmp = tempfile.mkdtemp(); share = tmp + "/share"; os.makedirs(share)
 shutil.copy(here + "/helper.sh", pack + "/pre.sh"); shutil.copy(here + "/bb-size", share); shutil.copy(xrandr, share + "/xrandr")
 open(pack + "/info", "w").write("t:%d\nm:share\nn:02:00:00:00:00:01\n" % time.time())

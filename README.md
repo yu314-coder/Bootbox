@@ -133,7 +133,11 @@ how the cache is kept small.
   from that point instead of booting. Side by side on a busy Mac: 7.5 s from the start to the desktop on screen, against
   31 s for a boot. The clock, `/share`, the network, the number of cores and the screen size are set when it continues.
   This needs all processor features, GPU acceleration and 1536 MB of memory, which are the standard settings; with other
-  settings, and on an iPhone, Linux boots as before
+  settings Linux boots as before. iPhones have their own image with 896 MB of memory (build 35): 4 s instead of 23 s in
+  the iPhone simulator, with up to 4 cores
+- **Less memory at the start, in every system** (build 35): the engine asks for all its memory at once instead of letting
+  it grow, because iOS fills every added part with zeroes and counts it as used. In the iPhone simulator the highest use
+  during a start fell by 200-350 MB in Linux and 190 MB in Android (iOS stops a page that uses 2 GB on an iPhone)
 - **CPU-Z's own test loop runs code translated in advance** (Linux Desktop, build 32): the engine can now take compiled
   code from a file in the app instead of translating a block while the program runs. An optimizing compiler has seen
   the whole loop, so the result is much better: side by side on a busy Mac, CPU-Z went from 35.5 to 108.8 on one core

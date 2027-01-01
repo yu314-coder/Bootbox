@@ -208,12 +208,29 @@
       { filename: "/pack/rootfs.bin", start: 39547853, end: 652526541 },
       { filename: "/pack/userdata.qcow2", start: 652526541, end: 1043317709 },
       { filename: "/pack/vm.state", start: 1043317709, end: 1833623170 } ] };
+  // The Linux desktop gets 896 MB of memory on an iPhone, and a saved machine continues only with the memory it was
+  // saved with: the same system as the iPad's v30, its started desktop saved with 896 MB.
+  const PHONE_DESKTOP = {
+    url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-phone1/qemu-desktop30p-rootfs.data.gz",
+    name: "qemu-desktop30p-rootfs-1416179358.data.gz", mb: 474, size: 473933781, rawSize: 1416179358, resume: { ram: 896, cpus: 4 }, files: [
+      { filename: "/pack/bios-256k.bin", start: 0, end: 262144 },
+      { filename: "/pack/bzImage", start: 262144, end: 4612096 },
+      { filename: "/pack/efi-virtio.rom", start: 4612096, end: 4772864 },
+      { filename: "/pack/kvmvapic.bin", start: 4772864, end: 4782080 },
+      { filename: "/pack/linuxboot_dma.bin", start: 4782080, end: 4783616 },
+      { filename: "/pack/rootfs.bin", start: 4783616, end: 1249560064 },
+      { filename: "/pack/vgabios-stdvga.bin", start: 1249560064, end: 1249599488 },
+      { filename: "/pack/vm.state", start: 1249599488, end: 1416179358 } ] };
   if (IS_PHONE) {
     const a = GUESTS.find((g) => g.id === "android64"), cfg = ROOTFS_REMOTE[a.base];
     Object.assign(a, { ram: 768, minRam: 768, maxRam: 768, tbSizeMB: 96, diskCacheMB: 12, pack: { key: "android-phone", v: 1, api: [1, 1] } });
     Object.assign(a.tune, { max: 12000, sharemax: 1000, sharettl: 60 });
     cfg.replaces = [cfg.files[0].name, "qemu-android64-arm15-2441148485.data.gz"];   // the iPad images: ~2 GB each, not used here
     cfg.files = [PHONE_ANDROID];
+    const d = GUESTS.find((g) => g.id === "x64pwd"), dcfg = ROOTFS_REMOTE[d.base];
+    Object.assign(d, { ram: 896, minRam: 896, maxRam: 896, pack: { key: "linux-desktop-phone", v: 1, api: [2, 2], resume: PHONE_DESKTOP.resume } });
+    dcfg.replaces = [dcfg.files[0].name];   // the iPad image, downloaded by build 33 or 34
+    dcfg.files = [PHONE_DESKTOP];
   }
   // The boot menu (biosmenu.js) shows whether each system is downloaded and how big it is.
   window.BootboxPacks = Object.fromEntries(GUESTS.filter(g => ROOTFS_REMOTE[g.base]).map(g => [g.id, ROOTFS_REMOTE[g.base].files]));

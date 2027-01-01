@@ -6,6 +6,10 @@ while [ ! -e $R/tmp/.bb-go ]; do sleep 0.2; done
 nsenter -t $P -m umount /share
 for m in $(awk '$3=="9p"{print $2}' /proc/mounts); do umount $m; done
 sync; echo 3 > /proc/sys/vm/drop_caches
+# memory the system freed still holds old contents: a program that takes nearly all of it and ends leaves zeroes, which
+# are neither saved nor given memory in the app
+echo 1 > /proc/sys/vm/compact_memory
+dd if=/dev/zero of=/dev/null count=1 bs=$(($(awk '/^MemFree/{print $2}' /proc/meminfo) / 1024 - 40))M 2>/dev/null
 grep -c 9p /proc/mounts > $R/tmp/.bb-ready
 sleep 3
 # Every copy of this machine continues with the same random number state: renew it first (RNDRESEEDCRNG takes fresh

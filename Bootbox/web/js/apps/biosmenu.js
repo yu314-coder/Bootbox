@@ -27,9 +27,10 @@
       note: "Android 12 for ARM64 (arm64-v8a), so apps with ARM-only native code run. 4 emulated cores; every screen is drawn on the iPad's GPU (Bootbox GPU bridge). It resumes from a snapshot taken at the home screen (Lawnchair launcher, Back / Home / Recents buttons), so it opens in seconds instead of a multi-minute cold boot. Touch the screen directly — touches go straight to Android's touchscreen and a dot shows each finger; ⌨ Keyboard types text. Web (on the home screen) is a browser with tabs that runs inside Android. Downloaded once (~1 GB). No Google Play." },
   ];
 
-  // iPhone: Android has its own, smaller image there (emulator.js PHONE_ANDROID).
+  // iPhone: Android and the Linux desktop have their own images there, for less memory (emulator.js PHONE_ANDROID, PHONE_DESKTOP).
   if (/iPhone|iPod/.test(navigator.userAgent)) {
     Object.assign(SYSTEMS.find((x) => x.id === "android64"), { ram: 768, dlMB: 887 });
+    Object.assign(SYSTEMS.find((x) => x.id === "x64pwd"), { ram: 896, dlMB: 474 });
   }
 
   // Every x86 feature the 64-bit Linux guests get with "All instructions" (QEMU 8.2's TCG emulates all of them,
