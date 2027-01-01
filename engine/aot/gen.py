@@ -475,7 +475,7 @@ for un,u in enumerate(units):
                     o[-1]='{'+''.join(f'{b.pre}s_{g}={g};' for g in sv)+''.join(f'{b.pre}s_X{s:x}=X{s:x};' for s in ss)
                     o+=L
                     # reached only by goto from inside this instruction
-                    eip=f'rip=(rip&~0xfffull)|{st[0]}ull;' if st else ''
+                    eip=f'rip=rb+(u64)(i64){b.pc-base+st[0]-(b.pc&0xfff)};' if st else ''
                     cc=f'cc_op={st[1]};' if st and st[1] else ''
                     first=st is not None and all(q[1] is None or q[0]>=ii for q in b.out)
                     rest=''.join(f'{g}={b.pre}s_{g};' for g in sv)+''.join(f'X{s:x}={b.pre}s_X{s:x};' for s in ss)

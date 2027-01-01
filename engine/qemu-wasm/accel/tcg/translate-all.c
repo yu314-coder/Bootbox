@@ -682,7 +682,10 @@ EM_JS(void, bb_region_text, (const char *p), {
         if (globalThis.__bbRegionText) { globalThis.__bbRegionText(UTF8ToString(p >>> 0)); }
 });
 
-static void bb_region_dump(CPUState *cpu, vaddr pc)
+void bb_aot_tell(const char *text, uint32_t n);     /* bb-aot.c */
+void bb_region_tell(CPUState *cpu);
+
+static void bb_region_dump(CPUState *cpu, vaddr pc, bool tell)
 {
     static uint32_t serial;
     uint32_t id = qatomic_fetch_inc(&serial);
@@ -723,10 +726,29 @@ static void bb_region_dump(CPUState *cpu, vaddr pc)
             }
         }
         g_string_append_printf(g, " ops=%s", text ? text : "");
-        bb_region_text(g->str);
+        if (tell) {
+            g_string_append_c(g, '\n');
+            bb_aot_tell(g->str, g->len);
+        } else {
+            bb_region_text(g->str);
+        }
         g_string_free(g, true);
         free(text);
     }
+}
+
+/* the region just built runs hot: its blocks go to the worker that makes units */
+void bb_region_tell(CPUState *cpu)
+{
+    vaddr pc;
+    uint64_t cs_base;
+    uint32_t flags;
+    cpu_get_tb_cpu_state(cpu_env(cpu), &pc, &cs_base, &flags);
+#ifdef TARGET_X86_64
+    if ((flags & HF_CPL_MASK) == 3) {       /* programs only: the kernel's own code stays with the engine */
+        bb_region_dump(cpu, pc, true);
+    }
+#endif
 }
 
 /* the block at t belongs to a unit translated in advance: a jump to it should get there, not into a copy */
@@ -802,7 +824,7 @@ static uint8_t *bb_region_compile1(CPUState *cpu, const void *tc_ptr, int kmax,
         }
     }
     if (unlikely(bb_regdump)) {
-        bb_region_dump(cpu, pc);            /* translates the members again: the captured code is gone */
+        bb_region_dump(cpu, pc, false);     /* translates the members again: the captured code is gone */
         return NULL;
     }
     bb_region_link = bb_links_register();

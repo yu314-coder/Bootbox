@@ -144,6 +144,7 @@ typedef struct DisasContext {
     TCGLabel *hm_label;      /* taken path: branches here */
     target_ulong hm_target;  /* the jcc's target pc; the fall-through path joins it there */
     target_ulong hm_pc_save; /* pc_save on the taken path */
+    target_ulong mc_end;     /* Bootbox: the TB stands for all code up to here (gen_small_copy) */
 } DisasContext;
 
 #define DISAS_EOB_ONLY         DISAS_TARGET_0
@@ -7598,6 +7599,7 @@ static void i386_tr_init_disas_context(DisasContextBase *dcbase, CPUState *cpu)
     dc->cc_op = CC_OP_DYNAMIC;
     dc->cc_op_dirty = false;
     dc->hm_label = NULL;
+    dc->mc_end = 0;
     dc->popl_esp_hack = 0;
     /* select memory access functions */
     dc->mem_index = cpu_mmu_index(env, false);
@@ -7650,6 +7652,175 @@ static void i386_tr_insn_start(DisasContextBase *dcbase, CPUState *cpu)
     tcg_gen_insn_start(pc_arg, dc->cc_op);
 }
 
+#ifdef TARGET_X86_64
+/*
+ * Bootbox: small copies by musl's memcpy and memmove (every program of an Alpine system). They are written with string
+ * instructions: "rep movsq", then a loop of movsb for the rest. Processors are fast at that; here a copy of 12 bytes takes two
+ * trips into the engine and a loop, and programs copy such sizes all the time (40% of one glmark2 scene).
+ *
+ * A TB that begins with either function (all its bytes are compared) first looks at the size: 4 to 64 bytes that do not overlap
+ * are copied with two or four plain loads and stores and the function returns. Everything else runs the function as it is.
+ * All loads come before the first store and no register changes before the last store, so a page fault anywhere starts the
+ * function over. /bootbox-tune mcpy=0 (wasm) or BB_MCPY=0 (native) turns it off.
+ */
+#ifdef __EMSCRIPTEN__
+extern int bb_small_copy;       /* tcg/wasm32.c */
+static bool small_copy_on(void) { bootbox_tune_init(); return bb_small_copy; }
+#else
+static bool small_copy_on(void)
+{
+    static int on = -1;
+    if (on < 0) { const char *e = getenv("BB_MCPY"); on = !e || atoi(e) > 0; }
+    return on;
+}
+#endif
+
+static const uint8_t musl_memcpy[] = {
+    0x48, 0x89, 0xf8,                   /* mov %rdi,%rax */
+    0x48, 0x83, 0xfa, 0x08, 0x72, 0x14, /* cmp $8,%rdx; jc 1f */
+    0xf7, 0xc7, 0x07, 0x00, 0x00, 0x00, 0x74, 0x0c,     /* test $7,%edi; jz 1f */
+    0xa4, 0x48, 0xff, 0xca,             /* 2: movsb; dec %rdx */
+    0xf7, 0xc7, 0x07, 0x00, 0x00, 0x00, 0x75, 0xf4,     /* test $7,%edi; jnz 2b */
+    0x48, 0x89, 0xd1, 0x48, 0xc1, 0xe9, 0x03, 0xf3, 0x48, 0xa5, /* 1: mov %rdx,%rcx; shr $3,%rcx; rep movsq */
+    0x83, 0xe2, 0x07, 0x74, 0x05,       /* and $7,%edx; jz 1f */
+    0xa4, 0xff, 0xca, 0x75, 0xfb,       /* 2: movsb; dec %edx; jnz 2b */
+    0xc3                                /* 1: ret */
+};
+static const uint8_t musl_memmove[] = {
+    0x48, 0x89, 0xf8, 0x48, 0x29, 0xf0, 0x48, 0x39, 0xd0,   /* mov %rdi,%rax; sub %rsi,%rax; cmp %rdx,%rax */
+    0x0f, 0x83, 0, 0, 0, 0,             /* jae memcpy */
+    0x48, 0x89, 0xd1, 0x48, 0x8d, 0x7c, 0x17, 0xff, 0x48, 0x8d, 0x74, 0x16, 0xff,
+    0xfd, 0xf3, 0xa4, 0xfc, 0x48, 0x8d, 0x47, 0x01, 0xc3                /* std; rep movsb; cld; lea 1(%rdi),%rax; ret */
+};
+
+static bool code_is(DisasContext *s, CPUX86State *env, const uint8_t *code, int len)
+{
+    target_ulong pc = s->base.pc_first;
+
+    if ((pc & ~TARGET_PAGE_MASK) + len > TARGET_PAGE_SIZE) {
+        return false;
+    }
+    for (int i = 0; i < len; i++) {
+        if (code == musl_memmove && i >= 11 && i < 15) {
+            continue;           /* how far memcpy is */
+        }
+        if (translator_ldub(env, &s->base, pc + i) != code[i]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+/* 16 bytes between memory and lane k of the scratch register */
+static void gen_copy16(DisasContext *s, bool is_ld, TCGv addr, int k)
+{
+    int ofs = offsetof(CPUX86State, xmm_t0) + 16 * k;
+
+    if (!gen_ldst16(is_ld, addr, s->mem_index, MO_LE | MO_128 | MO_ATOM_NONE, ofs)) {
+        TCGv_i64 t = tcg_temp_new_i64();
+        TCGv a = tcg_temp_new();
+        for (int i = 0; i < 16; i += 8) {
+            tcg_gen_addi_tl(a, addr, i);
+            if (is_ld) {
+                tcg_gen_qemu_ld_i64(t, a, s->mem_index, MO_LEUQ);
+                tcg_gen_st_i64(t, tcg_env, ofs + i);
+            } else {
+                tcg_gen_ld_i64(t, tcg_env, ofs + i);
+                tcg_gen_qemu_st_i64(t, a, s->mem_index, MO_LEUQ);
+            }
+        }
+    }
+}
+
+static void gen_small_copy(DisasContext *s, CPUX86State *env)
+{
+    TCGv src = cpu_regs[R_ESI], dst = cpu_regs[R_EDI], n = cpu_regs[R_EDX];
+    int len;
+
+    if (!CODE64(s) || !s->jmp_opt || (tb_cflags(s->base.tb) & CF_USE_ICOUNT) || s->base.max_insns < 8 ||
+        translator_ldub(env, &s->base, s->base.pc_first) != 0x48 || !small_copy_on()) {
+        return;
+    }
+    if (code_is(s, env, musl_memcpy, sizeof(musl_memcpy))) {
+        len = sizeof(musl_memcpy);
+    } else if (code_is(s, env, musl_memmove, sizeof(musl_memmove))) {
+        len = sizeof(musl_memmove);
+    } else {
+        return;
+    }
+    s->mc_end = s->base.pc_first + len;
+
+    TCGLabel *orig = gen_new_label(), *l17 = gen_new_label(), *l33 = gen_new_label(), *l8 = gen_new_label(), *done = gen_new_label();
+    TCGv ret = tcg_temp_new(), d = tcg_temp_new(), m = tcg_temp_new(), se = tcg_temp_new(), de = tcg_temp_new(), a = tcg_temp_new(), b = tcg_temp_new();
+    target_ulong pc_save = s->pc_save;
+
+    tcg_gen_subi_tl(d, n, 4);
+    tcg_gen_brcondi_tl(TCG_COND_GTU, d, 60, orig);
+    /* apart: dst - src is in neither (-n, 0] nor [0, n) */
+    tcg_gen_sub_tl(d, dst, src);
+    tcg_gen_add_tl(d, d, n);
+    tcg_gen_subi_tl(d, d, 1);
+    tcg_gen_add_tl(m, n, n);
+    tcg_gen_subi_tl(m, m, 1);
+    tcg_gen_brcond_tl(TCG_COND_LTU, d, m, orig);
+
+    tcg_gen_qemu_ld_tl(ret, cpu_regs[R_ESP], s->mem_index, MO_LEUQ);
+    tcg_gen_add_tl(se, src, n);
+    tcg_gen_add_tl(de, dst, n);
+    tcg_gen_brcondi_tl(TCG_COND_GTU, n, 16, l17);
+    tcg_gen_brcondi_tl(TCG_COND_GTU, n, 7, l8);
+
+    tcg_gen_subi_tl(se, se, 4);
+    tcg_gen_subi_tl(de, de, 4);
+    tcg_gen_qemu_ld_tl(a, src, s->mem_index, MO_LEUL);
+    tcg_gen_qemu_ld_tl(b, se, s->mem_index, MO_LEUL);
+    tcg_gen_qemu_st_tl(a, dst, s->mem_index, MO_LEUL);
+    tcg_gen_qemu_st_tl(b, de, s->mem_index, MO_LEUL);
+    tcg_gen_br(done);
+
+    gen_set_label(l8);
+    tcg_gen_subi_tl(se, se, 8);
+    tcg_gen_subi_tl(de, de, 8);
+    tcg_gen_qemu_ld_tl(a, src, s->mem_index, MO_LEUQ);
+    tcg_gen_qemu_ld_tl(b, se, s->mem_index, MO_LEUQ);
+    tcg_gen_qemu_st_tl(a, dst, s->mem_index, MO_LEUQ);
+    tcg_gen_qemu_st_tl(b, de, s->mem_index, MO_LEUQ);
+    tcg_gen_br(done);
+
+    gen_set_label(l17);
+    tcg_gen_subi_tl(se, se, 16);
+    tcg_gen_subi_tl(de, de, 16);
+    gen_copy16(s, true, src, 0);
+    gen_copy16(s, true, se, 1);
+    tcg_gen_brcondi_tl(TCG_COND_GTU, n, 32, l33);
+    gen_copy16(s, false, dst, 0);
+    gen_copy16(s, false, de, 1);
+    tcg_gen_br(done);
+
+    gen_set_label(l33);
+    tcg_gen_addi_tl(a, src, 16);
+    gen_copy16(s, true, a, 2);
+    tcg_gen_subi_tl(a, se, 16);
+    gen_copy16(s, true, a, 3);
+    gen_copy16(s, false, dst, 0);
+    tcg_gen_addi_tl(a, dst, 16);
+    gen_copy16(s, false, a, 2);
+    tcg_gen_subi_tl(a, de, 16);
+    gen_copy16(s, false, a, 3);
+    gen_copy16(s, false, de, 1);
+
+    gen_set_label(done);
+    tcg_gen_mov_tl(cpu_regs[R_EAX], dst);
+    tcg_gen_addi_tl(cpu_regs[R_ESP], cpu_regs[R_ESP], 8);
+    gen_op_jmp_v(s, ret);
+    gen_jr(s);
+
+    gen_set_label(orig);
+    s->pc_save = pc_save;
+    s->base.is_jmp = DISAS_NEXT;
+}
+#endif
+
 static void i386_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
 {
     DisasContext *dc = container_of(dcbase, DisasContext, base);
@@ -7665,6 +7836,11 @@ static void i386_tr_translate_insn(DisasContextBase *dcbase, CPUState *cpu)
     }
 #endif
 
+#ifdef TARGET_X86_64
+    if (dc->base.num_insns == 1) {
+        gen_small_copy(dc, cpu_env(cpu));
+    }
+#endif
     if (disas_insn(dc, cpu)) {
         target_ulong pc_next = dc->pc;
         dc->base.pc_next = pc_next;
@@ -7719,6 +7895,9 @@ static void i386_tr_tb_stop(DisasContextBase *dcbase, CPUState *cpu)
     }
     if (dc->hm_label) {
         hammock_exit(dc);
+    }
+    if (dc->mc_end > dc->base.pc_next) {
+        dc->base.pc_next = dc->mc_end;      /* a write to any of it, or other code with the same beginning, matters */
     }
 }
 

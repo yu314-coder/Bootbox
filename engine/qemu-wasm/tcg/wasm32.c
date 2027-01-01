@@ -310,6 +310,7 @@ struct instance_info {
     uint32_t aot;       /* pre-translated unit: this block's number in it (read by the unit) */
 };
 #define BB_DISP_DONE 0xffffffffu
+#define BB_DISP_UNIT 0xfffffff0u         /* a unit with this block has arrived: taken at the next entry */
 QEMU_BUILD_BUG_ON(offsetof(struct instance_info, fidx) != 4);
 QEMU_BUILD_BUG_ON(offsetof(struct instance_info, used) != INSTANCE_USED_OFF);
 
@@ -348,7 +349,8 @@ __thread static int to_remove_instance_idx = 0;
  * bb_st_tci++ on each interpreted block made the cache line it shares with read-mostly engine globals bounce
  * between the cores (Android, 4 vCPUs: CoreMark 2450 -> 1350 from one build to the next, by data layout alone). */
 int bb_stats;
-extern int bb_aot;                  /* aot=1: guest code translated in advance (accel/tcg/bb-aot.c) */
+int bb_small_copy = 1;              /* mcpy: small copies of musl's memcpy in place (target/i386/tcg/translate.c) */
+extern int bb_aot, bb_aot_live;     /* aot=1: guest code translated in advance (accel/tcg/bb-aot.c) */
 uint32_t bb_st_compile, bb_st_evict, bb_st_capruns, bb_st_tci, bb_st_refused, bb_st_disp;
 uint32_t bb_st_tbgen;               /* accel/tcg/translate-all.c */
 uint32_t bb_st_halt;                /* system/cpus.c: idle waits */
@@ -3046,8 +3048,11 @@ void bootbox_tune_init(void)
                 bb_tci_fuse = v;
             } else if (!strcmp(key, "gcmem") && v >= 0 && v <= 1000000) {
                 bb_gc_mem_every = v;
+            } else if (!strcmp(key, "mcpy")) {
+                bb_small_copy = v != 0;
             } else if (!strcmp(key, "aot")) {
                 bb_aot = v != 0;
+                bb_aot_live = v == 2;       /* aot=2: and units made while the guest runs */
             } else if (!strcmp(key, "stats")) {
                 bb_stats = v;   /* 2 = also the cold-op histogram */
             } else if (!strcmp(key, "tlbstats")) {
@@ -3124,6 +3129,25 @@ static void bb_aot_entries(int fidx, uint32_t (*ents)[2], int n)
     }
 }
 
+void bb_region_tell(CPUState *cpu);                 /* accel/tcg/translate-all.c */
+uint32_t bb_aot_poll(uint32_t from);                /* accel/tcg/bb-aot.c */
+uint32_t bb_aot_member(uint32_t k);
+bool bb_aot_mail_waiting(void);
+extern uint32_t bb_aot_epoch;
+
+/* units have arrived: blocks that run compiled on this vCPU change over to them */
+static void __attribute__((noinline)) bb_aot_arrived(void)
+{
+    static __thread uint32_t seen;
+    uint32_t n = bb_aot_poll(seen);
+    for (; seen < n; seen++) {
+        void *t = (void *)(uintptr_t)bb_aot_member(seen);
+        if (t && instance_live_local(t) && !bb_instance_of(t)->aot) {
+            bb_instance_of(t)->disp = BB_DISP_UNIT;
+        }
+    }
+}
+
 static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct instance_info *e, int fidx)
 {
     void *tb = (void *)c->tb_ptr;
@@ -3131,7 +3155,19 @@ static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct in
     uint32_t rlen = 0, rnh = 0, *rh = NULL, members[16];
     int nmembers = 0, nf = 0;
 
+    bool unit = e->disp > BB_DISP_UNIT;
     e->disp = BB_DISP_DONE;
+    if (unit && can_add_instance()) {
+        uint32_t idx = 0;
+        int ne = 0;
+        nf = bb_aot_enter(env_cpu(env), tb, &idx, NULL, &ne);
+        if (nf <= 0) {
+            return fidx;
+        }
+        e->aot = idx;
+        e->tries = BB_REGION_TRIES;
+        goto swap;
+    }
     if (wasm_region_k <= 0 || !wasm_reg_locals || !wasm_tail_chain || !can_add_instance()) {
         return fidx;
     }
@@ -3162,7 +3198,12 @@ static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct in
             qatomic_inc(&bb_share_posted);
         }
         bb_gc_mem_tick();
+        if (bb_aot_live) {
+            bb_region_tell(env_cpu(env));
+            c->tb_ptr = tb;
+        }
     }
+swap:
     /* the region takes over this block's entry (the live count is unchanged: one out, one in) */
     if (fidx < fidx_refs_n && fidx_refs[fidx] > 1) {
         fidx_refs[fidx]--;                      /* other blocks still run in the old region */
@@ -3175,7 +3216,7 @@ static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct in
         }
     }
     e->fidx = nf;
-    fidx_refs_set(nf, 1);
+    fidx_refs_set(nf, unit && nf < fidx_refs_n ? fidx_refs[nf] + 1 : 1);    /* a unit's function can have several blocks */
     if (bb_region_members) {
         for (int i = 0; i < nmembers; i++) {
             void *mt = (void *)(uintptr_t)members[i];
@@ -3200,6 +3241,14 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
     ctx.env = env;
     ctx.tb_ptr = (uint32_t*)v_tb_ptr;
     ctx.do_init = 1;
+    if (bb_aot_live) {
+        static __thread uint32_t epoch;
+        uint32_t now = qatomic_read_plain(&bb_aot_epoch);
+        if (unlikely(now != epoch || bb_aot_mail_waiting())) {
+            epoch = now;
+            bb_aot_arrived();
+        }
+    }
     for (bool first = true; ; first = false) {
         trysleep();
         if (!first && bb_chk_cut && ctx.do_init && (int32_t)qatomic_read_plain(&env_cpu(env)->neg.icount_decr.u32) < 0) {

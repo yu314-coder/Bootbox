@@ -9,6 +9,10 @@
  * makes the vCPUs leave it. The functions change nothing the engine cannot take over: whatever they do not
  * handle (a TLB miss, an unusual helper) leaves with the state of the start of that instruction.
  *
+ * More units are made while the guest runs (bb_aot_live): the operations of a region that proved hot go to a worker of
+ * the page (unitc.js) through a buffer in shared memory, and the units it makes of them come back the same way and are
+ * added to the tables. The vCPUs never wait for it: they run their own code until a unit is there.
+ *
  * SPDX-License-Identifier: GPL-2.0-or-later
  */
 #include "qemu/osdep.h"
@@ -30,6 +34,7 @@ int bb_aot_enter(CPUState *cpu, const void *tc_ptr, uint32_t *idx, uint32_t (*en
 #if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
 #include "../../tcg/wasm32.h"
 #include <emscripten/em_js.h>
+#include <emscripten/em_asm.h>
 
 struct aot_mem { uint32_t tc, tb; };
 struct aot_unit {                                   /* read by the pack's code: struct unit */
@@ -40,18 +45,33 @@ struct aot_imem { int32_t d; uint32_t size, icount, flags, cs, entry, code, hash
 struct aot_funit { uint32_t n, first, off, len, mem; };   /* in the file: its blocks, its wasm module, bytes of constants */
 struct aot_iunit { uint32_t n, first, gen, fails, off, len, base; };  /* gen: the flush generation it is bound in, + 1 */
 
+#define AOT_MAXU 16384                              /* units, blocks: room for those made while the guest runs */
+#define AOT_MAXM 131072
+#define AOT_MAXFN 1024
+#define AOT_TEXT (4u << 20)
+#define AOT_BACK (4u << 20)
+
 int bb_aot;
+int bb_aot_live;
+/* shared with the worker, which finds the fields by their place */
+static struct {
+    uint32_t lock;                                  /* text and tlen: held for a copy only */
+    uint32_t text, tlen;                            /* to the worker: its buffer, bytes in it */
+    uint32_t back, blen;                            /* from the worker: its buffer, bytes of units in it; 0: free */
+    uint32_t nu, nfn;                               /* numbers taken by the pack of the app */
+    uint32_t dropped;
+} aot_mail;
+uint32_t bb_aot_epoch;                              /* counts the additions */
+static uint32_t *aot_tc;                            /* member -> the block it was made from, 0 for the app's pack */
 uint32_t bb_aot_stats[6];                           /* entered, bound, not found, bytes differ, no block, unbound */
 static struct aot_unit **aot_tab;                   /* the bound units, by number: the pack's UT */
 static struct aot_iunit *aot_units;
 static struct aot_imem *aot_mem;
-static const uint8_t *aot_code;
 static uint32_t *aot_ht, aot_hmask, aot_nm, aot_nu; /* open addressing: member + 1 */
 static uint32_t *aot_uof;                           /* member -> unit */
 static QemuMutex aot_lock;
 static uint32_t *aot_fn, aot_nfn;                     /* helpers the pack calls, and their names */
 static const char **aot_fname;
-static uint32_t aot_base;                           /* the pack's own constants */
 static uint32_t aot_said;                            /* the message that it is used was printed */
 static int aot_state;                               /* 0: not loaded, 1: ready, -1: none */
 
@@ -119,7 +139,79 @@ static void __attribute__((constructor)) aot_init(void)
     qemu_mutex_init(&aot_lock);
 }
 
-/* the pack: magic, units, members, bytes of guest code, bytes of names; units, members, code, names, wasm modules */
+/* adds the units of a file or message: magic, units, members, bytes of guest code, bytes of names; then those, and the wasm modules */
+static bool aot_add(const uint32_t *p, uint32_t len)
+{
+    if (len < 20 || p[0] != 0x32544f41 || aot_nu + p[1] > AOT_MAXU || aot_nm + p[2] > AOT_MAXM) {
+        return false;
+    }
+    const struct aot_funit *fu = (const struct aot_funit *)(p + 5);
+    const struct aot_imem *fm = (const struct aot_imem *)(fu + p[1]);
+    const uint8_t *code = (const uint8_t *)(fm + p[2]);
+    const char *q = (const char *)code + p[3], *end = q + p[4];
+    uint32_t bytes = 0;
+
+    for (uint32_t i = 0; i < p[1]; i++) {
+        struct aot_iunit *U = &aot_units[aot_nu + i];
+        U->n = fu[i].n;
+        U->first = aot_nm + fu[i].first;
+        U->off = (uint32_t)(uintptr_t)p + fu[i].off;
+        U->len = fu[i].len;
+        U->base = bytes;
+        bytes += ROUND_UP(fu[i].mem + 16, 64);
+    }
+    uint32_t base = (uint32_t)(uintptr_t)qemu_memalign(64, bytes + 64);
+    memset((void *)(uintptr_t)base, 0, bytes + 64);
+    while (q < end && *q && aot_nfn < AOT_MAXFN) {  /* names, each with its 0 */
+        aot_fname[aot_nfn++] = q;
+        q += strlen(q) + 1;
+    }
+    for (uint32_t i = 0; i < p[1]; i++) {
+        struct aot_iunit *U = &aot_units[aot_nu + i];
+        U->base += base;
+        for (uint32_t k = U->first; k < U->first + U->n; k++) {
+            struct aot_imem *m = &aot_mem[k];
+            *m = fm[k - aot_nm];
+            aot_tc[k] = m->hash;
+            m->code += (uint32_t)(uintptr_t)code;
+            aot_uof[k] = aot_nu + i;
+            m->hash = aot_hash((const uint8_t *)(uintptr_t)m->code, m->size, m->flags);
+        }
+    }
+    smp_wmb();                                      /* whoever finds one in the table below sees all of it */
+    for (uint32_t k = aot_nm; k < aot_nm + p[2]; k++) {
+        if (aot_mem[k].entry) {
+            uint32_t h = aot_mem[k].hash & aot_hmask;
+            while (aot_ht[h]) {
+                h = (h + 1) & aot_hmask;
+            }
+            qatomic_set(&aot_ht[h], k + 1);
+        }
+    }
+    aot_nu += p[1];
+    qatomic_store_release(&aot_nm, aot_nm + p[2]);
+    return true;
+}
+
+/* the worker that makes units, started by the page: the vCPUs have no time for events */
+static void aot_worker(void)
+{
+    aot_mail.text = (uint32_t)(uintptr_t)g_malloc(AOT_TEXT);
+    aot_mail.back = (uint32_t)(uintptr_t)g_malloc(AOT_BACK);
+    aot_mail.nu = aot_nu;
+    aot_mail.nfn = aot_nfn;
+    smp_mb();
+    MAIN_THREAD_ASYNC_EM_ASM(({
+            try {
+                const w = new Worker(new URL(scriptDirectory + "unitc.js", self.location.href));
+                w.onerror = (e) => err("[units] " + (e.message || e.type));
+                w.onmessage = (e) => err(e.data);
+                w.postMessage({ memory: wasmMemory, mail: $0 >>> 0, cap: $1 });
+                globalThis.__bbUnitWorker = w;
+            } catch (e) { err("[units] " + e); }
+    }), (uint32_t)(uintptr_t)&aot_mail, AOT_BACK);
+}
+
 static bool aot_load(void)
 {
     int st = qatomic_read(&aot_state);
@@ -130,67 +222,84 @@ static bool aot_load(void)
     if (!aot_state) {
         uint32_t len = 0;
         uint32_t *p = (uint32_t *)bb_aot_js_index((uint32_t)(uintptr_t)&len);
-        st = -1;
-        if (p && len >= 20 && p[0] == 0x32544f41) {
-            aot_nu = p[1];
-            aot_nm = p[2];
-            aot_units = g_new0(struct aot_iunit, aot_nu);
-            aot_tab = g_new0(struct aot_unit *, aot_nu);
-            uint32_t bytes = 0;
-            for (uint32_t i = 0; i < aot_nu; i++) {
-                const struct aot_funit *f = (const struct aot_funit *)(p + 5) + i;
-                aot_units[i].n = f->n;
-                aot_units[i].first = f->first;
-                aot_units[i].off = (uint32_t)(uintptr_t)p + f->off;
-                aot_units[i].len = f->len;
-                aot_units[i].base = bytes;
-                bytes += ROUND_UP(f->mem + 16, 64);
-            }
-            aot_mem = (struct aot_imem *)(p + 5 + 5 * aot_nu);
-            aot_code = (const uint8_t *)(aot_mem + aot_nm);
-            aot_base = (uint32_t)(uintptr_t)qemu_memalign(64, bytes + 64);
-            memset((void *)(uintptr_t)aot_base, 0, bytes + 64);
-            const char *q = (const char *)aot_code + p[3], *end = q + p[4];
-            aot_fname = g_new0(const char *, 1024);
-            aot_fn = g_new0(uint32_t, 1024);
-            while (q < end && *q && aot_nfn < 1024) {   /* names, each with its 0 */
-                aot_fname[aot_nfn++] = q;
-                q += strlen(q) + 1;
-            }
-            aot_uof = g_new(uint32_t, aot_nm);
-            aot_hmask = pow2ceil(aot_nm * 2 + 2) - 1;
-            aot_ht = g_new0(uint32_t, aot_hmask + 1);
-            for (uint32_t u = 0; u < aot_nu; u++) {
-                for (uint32_t k = 0; k < aot_units[u].n; k++) {
-                    uint32_t i = aot_units[u].first + k;
-                    struct aot_imem *m = &aot_mem[i];
-                    aot_uof[i] = u;
-                    m->hash = aot_hash(aot_code + m->code, m->size, m->flags);
-                    if (m->entry) {
-                        uint32_t s = m->hash & aot_hmask;
-                        while (aot_ht[s]) {
-                            s = (s + 1) & aot_hmask;
-                        }
-                        aot_ht[s] = i + 1;
-                    }
-                }
-            }
-            st = 1;
-        }
-        if (st < 0) {
+        aot_units = g_new0(struct aot_iunit, AOT_MAXU);
+        aot_tab = g_new0(struct aot_unit *, AOT_MAXU);
+        aot_mem = g_new0(struct aot_imem, AOT_MAXM);
+        aot_uof = g_new0(uint32_t, AOT_MAXM);
+        aot_tc = g_new0(uint32_t, AOT_MAXM);
+        aot_fname = g_new0(const char *, AOT_MAXFN);
+        aot_fn = g_new0(uint32_t, AOT_MAXFN);
+        aot_hmask = pow2ceil(AOT_MAXM * 2) - 1;
+        aot_ht = g_new0(uint32_t, aot_hmask + 1);
+        bool ok = p && aot_add(p, len);
+        if (!ok && !bb_aot_live) {
             fprintf(stderr, "Code translated in advance: the file could not be read\n");
         }
-        qatomic_set(&aot_state, st);
+        if (bb_aot_live) {
+            aot_worker();
+        }
+        qatomic_store_release(&aot_state, ok || bb_aot_live ? 1 : -1);
     }
     qemu_mutex_unlock(&aot_lock);
     return aot_state > 0;
+}
+
+/* a hot region's text for the worker; lost when its buffer is full */
+void bb_aot_tell(const char *text, uint32_t n);
+void bb_aot_tell(const char *text, uint32_t n)
+{
+    if (!aot_load() || !aot_mail.text) {
+        return;
+    }
+    while (qatomic_xchg(&aot_mail.lock, 1)) {
+        cpu_relax();
+    }
+    if (aot_mail.tlen + n <= AOT_TEXT) {
+        memcpy((char *)(uintptr_t)aot_mail.text + aot_mail.tlen, text, n);
+        aot_mail.tlen += n;
+    } else {
+        aot_mail.dropped++;
+    }
+    qatomic_store_release(&aot_mail.lock, 0);
+}
+
+/* units from the worker are added; *from..return value: the members that are new to this vCPU */
+uint32_t bb_aot_poll(uint32_t from);
+uint32_t bb_aot_poll(uint32_t from)
+{
+    uint32_t n = qatomic_load_acquire(&aot_mail.blen);
+    if (n && !qemu_mutex_trylock(&aot_lock)) {
+        n = aot_mail.blen;
+        if (n) {
+            uint32_t *p = g_malloc(ROUND_UP(n, 16));    /* stays: modules and guest code are used from here */
+            memcpy(p, (void *)(uintptr_t)aot_mail.back, n);
+            if (!aot_add(p, n)) {
+                g_free(p);
+            }
+            qatomic_store_release(&aot_mail.blen, 0);
+            qatomic_inc(&bb_aot_epoch);
+        }
+        qemu_mutex_unlock(&aot_lock);
+    }
+    return qatomic_load_acquire(&aot_nm);
+}
+/* the block member k was made from, if control can enter its unit there */
+uint32_t bb_aot_member(uint32_t k);
+uint32_t bb_aot_member(uint32_t k)
+{
+    return aot_mem[k].entry ? aot_tc[k] : 0;
+}
+bool bb_aot_mail_waiting(void);
+bool bb_aot_mail_waiting(void)
+{
+    return qatomic_read(&aot_mail.blen) != 0;
 }
 
 static bool aot_same(const TranslationBlock *tb, const struct aot_imem *m)
 {
     tb_page_addr_t a = tb_page_addr0(tb);
     return tb->size == m->size && tb->icount == m->icount && aot_flags_ok(tb->flags, m) && tb->cs_base == m->cs &&
-           tb_page_addr1(tb) == -1 && a != -1 && !memcmp(qemu_map_ram_ptr(NULL, a), aot_code + m->code, m->size);
+           tb_page_addr1(tb) == -1 && a != -1 && !memcmp(qemu_map_ram_ptr(NULL, a), (const uint8_t *)(uintptr_t)m->code, m->size);
 }
 
 TranslationBlock *bb_tb_find(CPUState *cpu, vaddr pc, uint64_t cs_base, uint32_t flags, uint32_t cflags);
@@ -214,7 +323,7 @@ static bool aot_members(CPUState *cpu, uint32_t u, vaddr base, uint32_t flags, u
         }
         TranslationBlock *tb = bb_tb_find(cpu, pc, m->cs, fl_m, cflags);
         if (!tb && gen) {
-            if (memcmp(host, aot_code + m->code, m->size)) {
+            if (memcmp(host, (const uint8_t *)(uintptr_t)m->code, m->size)) {
                 bb_aot_stats[3]++;
                 return false;
             }
@@ -352,14 +461,14 @@ int bb_aot_enter(CPUState *cpu, const void *tc_ptr, uint32_t *idx, uint32_t (*en
             bb_aot_note(3, u, me, pc);
             continue;                                   /* the same code a second time in memory: compiled as usual */
         }
-        int f = bb_aot_js_func(u, me, U->off, U->len, aot_base + U->base, (uint32_t)(uintptr_t)&aot_tab);
+        int f = bb_aot_js_func(u, me, U->off, U->len, U->base, (uint32_t)(uintptr_t)&aot_tab);
         if (f <= 0) {
             U->fails = 1000;                            /* this unit cannot be had; the others can */
             continue;
         }
         *nents = 0;                                     /* each entry block has a function of its own */
         *idx = me;
-        if (!qatomic_xchg(&aot_said, 1)) {
+        if (!bb_aot_live && !qatomic_xchg(&aot_said, 1)) {
             fprintf(stderr, "Fast mode: this program runs code translated in advance\n");
         }
         bb_aot_stats[0]++;

@@ -14,7 +14,7 @@
 (function () {
   // The boot menu: two Linux front-ends of the 64-bit x86_64 engine and Android. (The ARM64 guest is no
   // longer listed.) No one-tap Windows: Windows 98 SE / 2000 are Microsoft software (App Review 5.2.1),
-  // removed again in build 13 at the user's direction (Nov 9 2026). Your own images still boot (imports).
+  // removed again in build 13. Your own images still boot (imports).
   const SYSTEMS = [
     { id: "x64pwd", name: "Linux (Desktop)", sub: "64-bit Linux desktop · windows, taskbar, terminal, file manager, web browser", icon: "🖥️", svg: "desktop", tag: "DESKTOP", dlMB: 492,
       guest: "x64pwd", ram: 1536,

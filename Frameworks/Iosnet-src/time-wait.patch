@@ -1,0 +1,25 @@
+--- a/pkg/virtualnetwork/virtualnetwork.go
++++ b/pkg/virtualnetwork/virtualnetwork.go
+@@ -5,6 +5,7 @@
+ 	"net"
+ 	"net/http"
+ 	"os"
++	"time"
+ 
+ 	"github.com/containers/gvisor-tap-vsock/pkg/tap"
+ 	"github.com/containers/gvisor-tap-vsock/pkg/types"
+@@ -109,6 +110,14 @@
+ 		},
+ 	})
+ 
++	// A connection the host closed first stays in TIME-WAIT here. A new one from the same port of the guest is then handed
++	// to a listening socket, and there is none (connections are forwarded): its SYN is dropped, and the guest tries again
++	// for up to a minute. Nothing gets lost or reordered on the link to the guest, so the state has no use.
++	timeWait := tcpip.TCPTimeWaitTimeoutOption(10 * time.Millisecond)
++	if err := s.SetTransportProtocolOption(tcp.ProtocolNumber, &timeWait); err != nil {
++		return nil, errors.New(err.String())
++	}
++
+ 	if err := s.CreateNIC(1, endpoint); err != nil {
+ 		return nil, errors.New(err.String())
+ 	}

@@ -61,6 +61,13 @@ The Bootbox changes are mostly in `tcg/wasm32.c`, `tcg/wasm32/tcg-target.c.inc` 
   a unit by a hash of the guest's bytes, compares every byte of all its blocks, and enters it in place of the block's own
   module; a write to any of the blocks takes the unit out of use. Only what was recorded gets faster. A function over
   100,000 bytes is refused: WebKit never runs its optimizing compiler on one
+- 1.3 (36), `aot=2` (x86): the same for every program, on the device. Hot regions of user programs are written as text into
+  shared memory; `engine/aot/unitc.js`, a worker of the page, turns whole loops into one WebAssembly function per entry, with
+  guest registers, flags and SSE registers in locals, and the processors switch over at the next entry. CPU-Z without any
+  pack: 52 / 127 -> 120 / 250 (single / multi, 4 cores, Mac); programs without long numeric loops are unchanged. Code that is
+  the same at another address shares a unit, so a unit computes instruction addresses from where it was entered
+- 1.3 (36), `mcpy=1` (default, x86): musl's `memcpy` and `memmove` are recognized by their bytes, and copies of 4 to 64 bytes
+  that do not overlap are done in place instead of with string instructions: 95-137 ns -> 10-20 ns; glmark2 `buffer` +40%
 - 1.3 (33), `engine/desktop-state`: the saved desktop in the Linux image v30. `capture.py` starts the image in a native QEMU
   with the app's devices, lets it settle and saves it while it runs. `helper.sh` runs outside the container: it disconnects
   both shared folders before the save (9p handles do not survive one); after it continues it renews the kernel's random
