@@ -16,6 +16,8 @@ struct Catalog: Decodable {
         let disk: String                // the file of the disk the system writes to,
         let capacity: Int64             // and the size it is given; it takes only as much room as is used
         var download: Int64 { files.reduce(0) { $0 + $1.size } }
+        /// A newer version replaces the system's own files; the disk with everything kept in it stays.
+        var update: System { System(version: version, onDisk: onDisk, files: files.filter { $0.name != disk }, disk: disk, capacity: capacity) }
     }
     let base: URL
     let source: URL                     // the page with sources and licences
@@ -47,14 +49,22 @@ final class Installer: ObservableObject {
 
     func hasPartial(_ g: Guest, in base: URL) -> Bool { FileManager.default.fileExists(atPath: Self.partial(g, in: base).path) }
 
-    func install(_ g: Guest, in base: URL, done: @escaping () -> Void) {
-        guard running[g] == nil, let system = Catalog.shared[g] else { return }
+    /// A newer version than the installed one is in the catalog.
+    func hasUpdate(_ g: Guest, in base: URL) -> Bool { Self.outdated(g, in: base) }
+    static func outdated(_ g: Guest, in base: URL) -> Bool {
+        guard let s = Catalog.shared[g], let t = try? String(contentsOf: base.appendingPathComponent(g.rawValue).appendingPathComponent("version"), encoding: .utf8) else { return false }
+        return (Int(t.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) < s.version
+    }
+
+    func install(_ g: Guest, in base: URL, update: Bool = false, done: @escaping () -> Void) {
+        guard running[g] == nil, let all = Catalog.shared[g] else { return }
+        let system = update ? all.update : all
         errors[g] = nil
         running[g] = Progress(text: "Starting…")
         tasks[g] = Task {
             let awake = ProcessInfo.processInfo.beginActivity(options: [.userInitiated, .idleSystemSleepDisabled], reason: "Installing a system")
             do {
-                try await Self.work(g, system, base) { p in Task { @MainActor in if self.running[g] != nil { self.running[g] = p } } }
+                try await Self.work(g, system, base, update) { p in Task { @MainActor in if self.running[g] != nil { self.running[g] = p } } }
             } catch {
                 if !(error is CancellationError), (error as? URLError)?.code != .cancelled { errors[g] = error.localizedDescription }
             }
@@ -72,7 +82,7 @@ final class Installer: ObservableObject {
         try? FileManager.default.removeItem(at: Self.partial(g, in: base)); errors[g] = nil; objectWillChange.send()
     }
 
-    nonisolated private static func work(_ g: Guest, _ s: Catalog.System, _ base: URL, _ report: @escaping @Sendable (Progress) -> Void) async throws {
+    nonisolated private static func work(_ g: Guest, _ s: Catalog.System, _ base: URL, _ update: Bool, _ report: @escaping @Sendable (Progress) -> Void) async throws {
         let fm = FileManager.default, dir = partial(g, in: base)
         try fm.createDirectory(at: dir, withIntermediateDirectories: true)
 
@@ -81,7 +91,7 @@ final class Installer: ObservableObject {
         let have = max(v.volumeAvailableCapacityForImportantUsage ?? 0, Int64(v.volumeAvailableCapacity ?? 0))
         let here = s.files.reduce(Int64(0)) { $0 + size(dir.appendingPathComponent($1.asset)) }
         guard v.volumeSupportsSparseFiles == true else { throw InstallError("The systems need a disk formatted as APFS. Choose another folder.") }
-        let need = max(0, s.download - here) + s.onDisk + 2_000_000_000
+        let need = max(0, s.download - here) + (update ? 2 * s.download : s.onDisk + 2_000_000_000)
         guard have >= need else {
             throw InstallError("Not enough free space: \(bytes(need)) are needed and \(bytes(have)) are free. Free some space, or choose another folder for the systems.")
         }
@@ -101,6 +111,15 @@ final class Installer: ObservableObject {
                 report(Progress(text: "Checking and unpacking", fraction: 0.85 + 0.15 * Double(start + n) / Double(s.download)))
             }
             before += f.size
+        }
+        if update {
+            let folder = base.appendingPathComponent(g.rawValue, isDirectory: true)
+            for f in s.files { _ = try fm.replaceItemAt(folder.appendingPathComponent(f.name), withItemAt: dir.appendingPathComponent(f.name + ".new")) }
+            // What was changed in the old version's system files does not fit the new ones.
+            if g == .android { try? fm.removeItem(at: folder.appendingPathComponent(Machine.changes)) }
+            try Data("\(s.version)\n".utf8).write(to: folder.appendingPathComponent("version"))
+            try? fm.removeItem(at: dir)
+            return
         }
         let disk = dir.appendingPathComponent(s.disk + ".new")
         if !fm.fileExists(atPath: disk.path) { fm.createFile(atPath: disk.path, contents: nil) }

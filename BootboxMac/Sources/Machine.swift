@@ -1,4 +1,4 @@
-import Foundation
+import AppKit
 import Virtualization
 
 /// A system the app can start. Its files are in a folder of the same name.
@@ -25,14 +25,32 @@ enum Guest: String, CaseIterable, Identifiable {
     var disks: [(file: String, readOnly: Bool)] {
         self == .android ? [("rootfs.img", true), ("userdata.img", false), (Machine.changes, false)] : [("disk.img", false)]
     }
-    func commandLine(display: CGSize) -> String {
+    func commandLine(display: CGSize, scale: Int, density: Int) -> String {
         switch self {
         case .linuxARM, .linuxX86:
-            return "root=/dev/vda rootfstype=ext4 modules=ext4,virtio_blk,virtio_pci rw console=tty0 console=hvc0 quiet bootbox.tz=\(TimeZone.current.identifier)"
+            return "root=/dev/vda rootfstype=ext4 modules=ext4,virtio_blk,virtio_pci rw console=tty0 console=hvc0 quiet bootbox.scale=\(scale) bootbox.tz=\(TimeZone.current.identifier)"
         case .android:
             return "console=hvc0 loglevel=4 audit=0 random.trust_cpu=on rdinit=/init "
-                + "bootbox.width=\(Int(display.width)) bootbox.height=\(Int(display.height)) bootbox.dpi=200 bootbox.tz=\(TimeZone.current.identifier)"
+                + "bootbox.width=\(Int(display.width)) bootbox.height=\(Int(display.height)) bootbox.dpi=\(density) bootbox.tz=\(TimeZone.current.identifier)"
         }
+    }
+}
+
+/// The device Android shows itself as. With the GPU it has the pixels of a real one; drawn on the processor cores it has fewer.
+enum AndroidDevice: String, CaseIterable, Identifiable {
+    case tablet, phone
+    var id: String { rawValue }
+    var title: String { self == .tablet ? "Tablet" : "Phone" }
+    func pixels(gpu: Bool) -> CGSize {
+        switch (self, gpu) {
+        case (.tablet, true): return CGSize(width: 2560, height: 1600)
+        case (.tablet, false): return CGSize(width: 1600, height: 1000)
+        case (.phone, true): return CGSize(width: 1080, height: 2400)
+        case (.phone, false): return CGSize(width: 720, height: 1600)
+        }
+    }
+    func density(gpu: Bool) -> Int {
+        switch (self, gpu) { case (.tablet, true): return 320; case (.tablet, false): return 200; case (.phone, true): return 420; case (.phone, false): return 280 }
     }
 }
 
@@ -50,6 +68,18 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
     }
     @Published private(set) var vm: VZVirtualMachine?
     let control = AndroidControl()
+    let gpu = GpuLine()
+    private(set) var started = Date()
+    /// Android's screen as it was started, in pixels, and what it is now that it may have been turned.
+    @Published private(set) var androidSize = CGSize(width: 2560, height: 1600)
+    var androidShape: CGSize { control.rotation % 2 == 0 ? androidSize : CGSize(width: androidSize.height, height: androidSize.width) }
+    /// The GPU route knows OpenGL 2.1 and OpenGL ES 2.0; what needs more can be drawn on the processor cores instead.
+    @Published var prefersCores = UserDefaults.standard.bool(forKey: "graphics.cores") {
+        didSet { UserDefaults.standard.set(prefersCores, forKey: "graphics.cores") }
+    }
+    @Published var device = AndroidDevice(rawValue: UserDefaults.standard.string(forKey: "android.device") ?? "") ?? .tablet {
+        didSet { UserDefaults.standard.set(device.rawValue, forKey: "android.device") }
+    }
 
     @Published var guest: Guest = .linuxARM { didSet { refresh() } }
     /// The folder that holds the systems and the shared folder.
@@ -140,11 +170,16 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
         }
     }
 
+    /// Systems of the first version cannot draw on the GPU and know nothing of Retina screens until they are updated.
+    var drawsOnGpu: Bool { gpu.available && !prefersCores && !Installer.outdated(guest, in: base) }
+
     func configuration(display size: CGSize) throws -> VZVirtualMachineConfiguration {
-        // Whole multiples of 8: every guest's display driver takes them as they are.
-        // Android has one of its own, that of a 9-inch tablet; the window scales it.
-        let display = guest == .android ? CGSize(width: 1600, height: 1000)
-            : CGSize(width: max(640, Int(size.width) / 8 * 8), height: max(480, Int(size.height) / 8 * 8))
+        // Whole multiples of 8: every guest's display driver takes them as they are. Linux gets the window's real pixels
+        // and is told how many of them make a point.
+        let scale = Installer.outdated(guest, in: base) ? 1 : max(1, NSScreen.main?.backingScaleFactor ?? 1)
+        if guest == .android { androidSize = device.pixels(gpu: drawsOnGpu) }
+        let display = guest == .android ? androidSize
+            : CGSize(width: max(640, Int(size.width * scale) / 8 * 8), height: max(480, Int(size.height * scale) / 8 * 8))
         let c = VZVirtualMachineConfiguration()
         c.platform = VZGenericPlatformConfiguration()
         c.cpuCount = Self.cores
@@ -152,7 +187,11 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
 
         let boot = VZLinuxBootLoader(kernelURL: kernel)
         boot.initialRamdiskURL = initrd
-        boot.commandLine = guest.commandLine(display: display)
+        boot.commandLine = guest.commandLine(display: display, scale: Int(scale), density: device.density(gpu: drawsOnGpu))
+        #if DEBUG
+        if let n = ProcessInfo.processInfo.environment["BOOTBOX_CORES"].flatMap(Int.init) { c.cpuCount = n }
+        if let a = ProcessInfo.processInfo.environment["BOOTBOX_APPEND"] { boot.commandLine += " " + a }
+        #endif
         c.bootLoader = boot
 
         let changes = folder.appendingPathComponent(Self.changes)
@@ -205,6 +244,7 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
         let port = VZVirtioConsoleDeviceSerialPortConfiguration()   // the app's own line into the system
         port.attachment = control.attachment()
         c.serialPorts.append(port)
+        c.socketDevices = [VZVirtioSocketDeviceConfiguration()]
         try c.validate()
         return c
     }
@@ -225,11 +265,13 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
             default: state = .failed("Rosetta, which this system needs, is not available on this Mac."); return
             }
         }
+        gpu.start()
         do {
             let m = VZVirtualMachine(configuration: try configuration(display: display))
             m.delegate = self
-            vm = m
+            vm = m; started = Date()
             state = .starting
+            if drawsOnGpu { gpu.listen(on: m) }
             m.start { [weak self] r in
                 guard let self else { return }
                 switch r {
@@ -252,17 +294,19 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
     func rotate(_ quarter: Int) {
         guard guest == .android, let screen = vm?.graphicsDevices.first?.displays.first else { return }
         let turn = (control.rotation + quarter + 4) % 4
-        let size = turn % 2 == 0 ? CGSize(width: 1600, height: 1000) : CGSize(width: 1000, height: 1600)
+        let size = turn % 2 == 0 ? androidSize : CGSize(width: androidSize.height, height: androidSize.width)
         do { try screen.reconfigure(sizeInPixels: size) } catch { control.status = error.localizedDescription }
         control.setRotation(turn)
     }
     /// Turns the machine off at once, as pulling the plug would.
-    func powerOff() { vm?.stop { [weak self] _ in self?.vm = nil; self?.state = .stopped } }
+    func powerOff() { vm?.stop { [weak self] _ in gpu_reset(); self?.vm = nil; self?.state = .stopped } }
 
     nonisolated func guestDidStop(_ virtualMachine: VZVirtualMachine) {
+        gpu_reset()
         Task { @MainActor in self.vm = nil; self.state = .stopped }
     }
     nonisolated func virtualMachine(_ virtualMachine: VZVirtualMachine, didStopWithError error: Error) {
+        gpu_reset()
         Task { @MainActor in self.vm = nil; self.state = .failed(error.localizedDescription) }
     }
 }

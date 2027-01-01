@@ -1,15 +1,19 @@
 # System disk of the Mac app's Linux. ARCH=arm64 runs on the Mac's own processor; with ARCH=amd64 every program is an
 # x86-64 one that Apple's Rosetta translates, on the same ARM64 kernel.
 # The disk is small; the app makes its file larger and the system fills it at the next start (setup.sh).
-# docker buildx build --build-arg ARCH=amd64 --output OUT .
+# docker buildx build --build-arg ARCH=amd64 --build-context gpu=OUT_OF_gpu/Dockerfile --output OUT .
 ARG ARCH=arm64
 FROM --platform=linux/arm64 alpine:3.23 AS kernel
 RUN apk add --no-cache linux-virt e2fsprogs
-COPY rosetta-init.sh /
-RUN sh /rosetta-init.sh && mkinitfs -F "base ext4 virtio rosetta" -o /initrd $(ls /lib/modules)
+COPY rosetta-init.sh system.sh /
+COPY --from=gpu / /gpu
+RUN tar -C /gpu -czf /usr/share/bootbox.tar.gz . && cp /system.sh /usr/share/bootbox.sh && sh /rosetta-init.sh && mkinitfs -F "base ext4 virtio rosetta" -o /initrd $(ls /lib/modules)
 FROM --platform=linux/$ARCH alpine:3.23 AS sys
-COPY packages.sh setup.sh /
-RUN sh /packages.sh && sh /setup.sh && rm /setup.sh /packages.sh
+COPY packages.sh /
+RUN sh /packages.sh && rm /packages.sh
+COPY setup.sh system.sh /
+COPY --from=gpu / /
+RUN sh /setup.sh && rm /setup.sh /system.sh
 FROM --platform=linux/arm64 alpine:3.23 AS pack
 RUN apk add --no-cache e2fsprogs python3
 COPY --from=sys / /r

@@ -9,34 +9,53 @@ struct AndroidToolbar: View {
     @State private var more = false
 
     var body: some View {
-        VStack(spacing: 4) {
-            button("power", "Power (hold ⌥ for the power menu)") { control.key(26, long: NSEvent.modifierFlags.contains(.option)) }
-            button("speaker.wave.3", "Volume up") { control.key(24) }
-            button("speaker.wave.1", "Volume down") { control.key(25) }
-            Divider().frame(width: 24)
-            button("rotate.left", "Rotate left") { machine.rotate(1) }
-            button("rotate.right", "Rotate right") { machine.rotate(-1) }
-            button("camera", "Screenshot, saved in the shared folder") {
-                control.screenshot(shared: machine.shared) { if let u = $0 { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
+        ScrollView(.vertical) {
+            VStack(spacing: 4) {
+                button("power", "Power (hold ⌥ for the power menu)") { control.key(26, long: NSEvent.modifierFlags.contains(.option)) }
+                button("speaker.plus.fill", "Volume up") { control.key(24) }
+                button("speaker.minus.fill", "Volume down") { control.key(25) }
+                line
+                button("rotate.left.fill", "Rotate left") { machine.rotate(1) }
+                button("rotate.right.fill", "Rotate right") { machine.rotate(-1) }
+                button("camera.fill", "Screenshot, saved in the shared folder") {
+                    control.screenshot(shared: machine.shared) { if let u = $0 { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
+                }
+                button(zoom ? "minus.magnifyingglass" : "plus.magnifyingglass", zoom ? "Fit to window" : "Zoom in", on: zoom) { zoom.toggle() }
+                line
+                button("arrowtriangle.backward.fill", "Back") { control.key(4) }
+                button("circle.fill", "Home") { control.key(3) }
+                button("square.fill", "Recent apps") { control.key(187) }
+                line
+                button("ellipsis", "Extended controls") { more = true }
             }
-            button(zoom ? "minus.magnifyingglass" : "plus.magnifyingglass", zoom ? "Fit to window" : "Actual size") { zoom.toggle() }
-            Divider().frame(width: 24)
-            button("arrowtriangle.backward", "Back") { control.key(4) }
-            button("circle", "Home") { control.key(3) }
-            button("square", "Overview") { control.key(187) }
-            Divider().frame(width: 24)
-            button("ellipsis", "Extended controls") { more = true }
-            Spacer()
+            .padding(.vertical, 10).frame(maxWidth: .infinity)
         }
-        .padding(.vertical, 8).frame(width: 44)
-        .background(.regularMaterial)
+        .scrollIndicators(.never)
+        .background(Color(red: 0.11, green: 0.12, blue: 0.14))
         .disabled(!control.ready)
         .sheet(isPresented: $more) { ExtendedControls(machine: machine, control: control) }
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: .init("bootbox-more"))) { more = $0.object != nil }
+        #endif
     }
 
-    private func button(_ icon: String, _ help: String, _ action: @escaping () -> Void) -> some View {
-        Button(action: action) { Image(systemName: icon).font(.system(size: 15)).frame(width: 34, height: 30).contentShape(Rectangle()) }
-            .buttonStyle(.borderless).help(help).accessibilityLabel(help)
+    private var line: some View { Rectangle().fill(.white.opacity(0.12)).frame(width: 26, height: 1).padding(.vertical, 5) }
+    private func button(_ icon: String, _ help: String, on: Bool = false, _ action: @escaping () -> Void) -> some View {
+        Button(action: action) { Image(systemName: icon).font(.system(size: 15, weight: .medium)) }
+            .buttonStyle(BarButton(on: on)).help(help).accessibilityLabel(help)
+    }
+}
+
+/// A round button that answers to the pointer.
+private struct BarButton: ButtonStyle {
+    let on: Bool
+    @State private var over = false
+    @Environment(\.isEnabled) private var enabled
+    func makeBody(configuration c: Configuration) -> some View {
+        c.label.frame(width: 38, height: 38)
+            .foregroundStyle(.white.opacity(enabled ? (over || on ? 1 : 0.78) : 0.25))
+            .background(Circle().fill(.white.opacity(c.isPressed ? 0.28 : on ? 0.2 : over && enabled ? 0.12 : 0)))
+            .contentShape(Circle()).onHover { over = $0 }
     }
 }
 
@@ -78,12 +97,15 @@ struct ExtendedControls: View {
         VStack(spacing: 0) {
             HStack(spacing: 0) {
                 List(Page.allCases, id: \.self, selection: Binding(get: { page }, set: { page = $0 ?? page })) {
-                    Label($0.rawValue, systemImage: $0.icon)
+                    Label($0.rawValue, systemImage: $0.icon).padding(.vertical, 3)
                 }
-                .frame(width: 170)
+                .listStyle(.sidebar).frame(width: 190)
                 Divider()
-                VStack(alignment: .leading, spacing: 14) { content }
-                    .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(page.rawValue).font(.title2.weight(.semibold)).padding([.horizontal, .top], 20).padding(.bottom, 4)
+                    content
+                }
+                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
             }
             Divider()
             HStack {
@@ -91,13 +113,16 @@ struct ExtendedControls: View {
                 Spacer()
                 Button("Done") { dismiss() }.keyboardShortcut(.defaultAction)
             }
-            .padding(12)
+            .padding(.horizontal, 20).padding(.vertical, 12)
         }
-        .frame(width: 680, height: 460)
+        .frame(width: 760, height: 520)
         .fileImporter(isPresented: $picking, allowedContentTypes: AndroidControl.packageTypes.map { UTType(filenameExtension: $0) ?? .data }) {
             if case .success(let u) = $0 { control.install(u, shared: machine.shared) }
         }
         .onAppear(perform: load)
+        #if DEBUG
+        .onReceive(NotificationCenter.default.publisher(for: .init("bootbox-more"))) { if let p = ($0.object as? String).flatMap(Page.init) { page = p } }
+        #endif
     }
 
     @ViewBuilder private var content: some View {
@@ -105,64 +130,95 @@ struct ExtendedControls: View {
         case .apps:
             HStack {
                 Button("Install an App Package…") { picking = true }
-                Text(".apk, .apks or .xapk, or drop it on Android's screen").foregroundStyle(.secondary)
+                Text(".apk, .apks or .xapk; or drop it on the screen").font(.callout).foregroundStyle(.secondary)
                 Spacer()
-                Button("Refresh") { loadApps() }
+                Button { loadApps() } label: { Image(systemName: "arrow.clockwise") }.help("Read the list again")
             }
-            List(packages, id: \.self) { p in
-                HStack {
-                    Text(p).textSelection(.enabled)
-                    Spacer()
-                    Button("Open") { control.run("monkey -p \(p) -c android.intent.category.LAUNCHER 1"); dismiss() }
-                    Button("Uninstall", role: .destructive) {
-                        control.run("pm uninstall \(p)") { code, t in control.status = code == 0 ? "\(p) was removed." : t; loadApps() }
+            .padding(.horizontal, 20).padding(.vertical, 8)
+            if packages.isEmpty {
+                ContentUnavailableView("No Apps Installed Yet", systemImage: "square.grid.2x2", description: Text("Apps you install appear here. Those that came with Android are in its own app list."))
+            } else {
+                List(packages, id: \.self) { p in
+                    HStack {
+                        Text(p).textSelection(.enabled)
+                        Spacer()
+                        Button("Open") { control.run("monkey -p \(p) -c android.intent.category.LAUNCHER 1"); dismiss() }
+                        Button("Uninstall", role: .destructive) {
+                            control.run("pm uninstall \(p)") { code, t in control.status = code == 0 ? "\(p) was removed." : t; loadApps() }
+                        }
                     }
+                    .padding(.vertical, 3)
                 }
             }
         case .location:
-            LabeledContent("Latitude") { TextField("", text: $latitude).frame(width: 160) }
-            LabeledContent("Longitude") { TextField("", text: $longitude).frame(width: 160) }
-            Button("Set Location") { setLocation() }.disabled(Double(latitude) == nil || Double(longitude) == nil)
+            Form {
+                TextField("Latitude", text: $latitude)
+                TextField("Longitude", text: $longitude)
+                HStack { Spacer(); Button("Set Location") { setLocation() }.disabled(Double(latitude) == nil || Double(longitude) == nil) }
+            }
+            .formStyle(.grouped)
         case .battery:
-            LabeledContent("Charge level") { Slider(value: $battery, in: 1...100, step: 1) { if !$0 { setBattery() } }.frame(width: 260); Text("\(Int(battery)) %") }
-            Toggle("Charging", isOn: $charging).onChange(of: charging) { setBattery() }
+            Form {
+                LabeledContent("Charge level") {
+                    HStack { Slider(value: $battery, in: 1...100) { if !$0 { battery = battery.rounded(); setBattery() } }; Text("\(Int(battery)) %").monospacedDigit().frame(width: 48, alignment: .trailing) }
+                }
+                Toggle("Charging", isOn: $charging).onChange(of: charging) { setBattery() }
+            }
+            .formStyle(.grouped)
         case .network:
-            Toggle("Airplane mode", isOn: $airplane).onChange(of: airplane) { control.run("cmd connectivity airplane-mode \(airplane ? "enable" : "disable")") }
-            Toggle("Network connected", isOn: $wifi).onChange(of: wifi) { control.run("ip link set eth0 \(wifi ? "up" : "down")") }
+            Form {
+                Toggle("Network connected", isOn: $wifi).onChange(of: wifi) { control.run("ip link set eth0 \(wifi ? "up" : "down")") }
+                Toggle("Airplane mode", isOn: $airplane).onChange(of: airplane) { control.run("cmd connectivity airplane-mode \(airplane ? "enable" : "disable")") }
+            }
+            .formStyle(.grouped)
         case .pad:
-            Grid(horizontalSpacing: 6, verticalSpacing: 6) {
-                GridRow { Color.clear.frame(width: 1, height: 1); pad("chevron.up", 19); Color.clear.frame(width: 1, height: 1) }
-                GridRow { pad("chevron.left", 21); pad("circle.fill", 23); pad("chevron.right", 22) }
-                GridRow { Color.clear.frame(width: 1, height: 1); pad("chevron.down", 20); Color.clear.frame(width: 1, height: 1) }
+            VStack(spacing: 22) {
+                Grid(horizontalSpacing: 8, verticalSpacing: 8) {
+                    GridRow { Color.clear.frame(width: 1, height: 1); pad("chevron.up", 19); Color.clear.frame(width: 1, height: 1) }
+                    GridRow { pad("chevron.left", 21); pad("circle.fill", 23); pad("chevron.right", 22) }
+                    GridRow { Color.clear.frame(width: 1, height: 1); pad("chevron.down", 20); Color.clear.frame(width: 1, height: 1) }
+                }
+                HStack(spacing: 8) { pad("backward.end.fill", 88); pad("playpause.fill", 85); pad("forward.end.fill", 87) }
             }
-            HStack { pad("backward.end.fill", 88); pad("playpause.fill", 85); pad("forward.end.fill", 87) }
+            .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .record:
-            Text("Records Android's screen to a video in the shared folder, up to three minutes.")
-            Button(recording ? "Stop" : "Start Recording") { recording ? stopRecording() : startRecording() }
+            Form {
+                LabeledContent(recording ? "Recording…" : "Record the screen") { Button(recording ? "Stop" : "Start Recording") { recording ? stopRecording() : startRecording() } }
+                Text("The video is saved in the shared folder. Android ends a recording after three minutes.").font(.callout).foregroundStyle(.secondary)
+            }
+            .formStyle(.grouped)
         case .settings:
-            Toggle("Dark theme", isOn: $dark).onChange(of: dark) { control.run("cmd uimode night \(dark ? "yes" : "no")") }
-            Toggle("Show touches", isOn: $touches).onChange(of: touches) { control.run("settings put system show_touches \(touches ? 1 : 0)") }
-            Toggle("Animations", isOn: $animations).onChange(of: animations) {
-                let v = animations ? 1 : 0
-                control.run("for k in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global $k \(v); done")
+            Form {
+                Toggle("Dark theme", isOn: $dark).onChange(of: dark) { control.run("cmd uimode night \(dark ? "yes" : "no")") }
+                LabeledContent("Text size") {
+                    HStack { Slider(value: $fontScale, in: 0.85...1.5) { if !$0 { fontScale = (fontScale * 20).rounded() / 20; control.run("settings put system font_scale \(fontScale)") } }; Text("\(Int((fontScale * 100).rounded())) %").monospacedDigit().frame(width: 48, alignment: .trailing) }
+                }
+                Toggle("Show touches", isOn: $touches).onChange(of: touches) { control.run("settings put system show_touches \(touches ? 1 : 0)") }
+                Toggle("Animations", isOn: $animations).onChange(of: animations) {
+                    let v = animations ? 1 : 0
+                    control.run("for k in window_animation_scale transition_animation_scale animator_duration_scale; do settings put global $k \(v); done")
+                }
+                LabeledContent("Graphics", value: machine.drawsOnGpu ? machine.gpu.name : machine.gpu.available ? (machine.prefersCores ? "Processor cores" : "Processor cores until Android is updated") : "Processor cores. This Mac offers no OpenGL 4.1.")
+                LabeledContent("Screen", value: "\(Int(machine.androidSize.width)) × \(Int(machine.androidSize.height))")
+                HStack { Spacer(); Button("Open Android's Settings") { control.run("am start -a android.settings.SETTINGS"); dismiss() } }
             }
-            LabeledContent("Text size") {
-                Slider(value: $fontScale, in: 0.85...1.5, step: 0.05) { if !$0 { control.run("settings put system font_scale \(fontScale)") } }.frame(width: 220)
-                Text("\(Int(fontScale * 100)) %")
-            }
-            Button("Open Android's Settings") { control.run("am start -a android.settings.SETTINGS"); dismiss() }
+            .formStyle(.grouped)
         case .shell:
-            HStack {
-                TextField("Command", text: $command).onSubmit(runCommand).font(.system(.body, design: .monospaced))
-                Button("Run", action: runCommand).disabled(command.isEmpty)
+            VStack(alignment: .leading, spacing: 10) {
+                HStack {
+                    TextField("Command", text: $command).onSubmit(runCommand).font(.system(.body, design: .monospaced)).textFieldStyle(.roundedBorder)
+                    Button("Run", action: runCommand).disabled(command.isEmpty)
+                }
+                Text("Commands run as root. Apps in Android get root with su.").font(.callout).foregroundStyle(.secondary)
+                ScrollView { Text(output).font(.system(.callout, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10) }
+                    .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
             }
-            Text("Commands run as root. Apps in Android get root with su.").font(.callout).foregroundStyle(.secondary)
-            ScrollView { Text(output).font(.system(.callout, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading) }
+            .padding(20)
         }
     }
 
     private func pad(_ icon: String, _ code: Int) -> some View {
-        Button { control.key(code) } label: { Image(systemName: icon).frame(width: 34, height: 28) }
+        Button { control.key(code) } label: { Image(systemName: icon).font(.title3).frame(width: 52, height: 40) }.buttonStyle(.bordered)
     }
     private func runCommand() { control.run(command) { _, t in output = t } }
     private func setBattery() {

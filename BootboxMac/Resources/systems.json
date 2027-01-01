@@ -1,10 +1,10 @@
 {
- "base": "https://github.com/yu314-coder/Bootbox/releases/download/mac-systems-v1/",
- "source": "https://github.com/yu314-coder/Bootbox/releases/tag/mac-systems-v1",
+ "base": "https://github.com/yu314-coder/Bootbox/releases/download/mac-systems-v2/",
+ "source": "https://github.com/yu314-coder/Bootbox/releases/tag/mac-systems-v2",
  "systems": {
   "linux-arm64": {
-   "version": 1,
-   "onDisk": 1442443500,
+   "version": 2,
+   "onDisk": 1462091529,
    "disk": "disk.img",
    "capacity": 68719476736,
    "files": [
@@ -18,22 +18,22 @@
     {
      "name": "initrd",
      "asset": "linux-arm64-initrd",
-     "sha256": "f21f2f080e50ceb87c0d9b756bd6cf96117227706223bcba189a3ac58c0f4fdd",
-     "size": 6549740,
+     "sha256": "aba82aebcd9f283aebe14f02c8e0670d9d350b2392df5e7e4487d9abed2162e8",
+     "size": 10993417,
      "gzip": false
     },
     {
      "name": "disk.img",
      "asset": "linux-arm64-disk.img.gz",
-     "sha256": "0f176b21c9214581c0e705685f6e55394eba15c253ac6fb1607d9a5ebfb9ce8c",
-     "size": 450099142,
+     "sha256": "019795461e8fe87dc19ec5c23e7b6a8d3d9eff97ad85e2eaa28850dc23974e73",
+     "size": 454573041,
      "gzip": true
     }
    ]
   },
   "linux-x86_64": {
-   "version": 1,
-   "onDisk": 1534783724,
+   "version": 2,
+   "onDisk": 1555735046,
    "disk": "disk.img",
    "capacity": 68719476736,
    "files": [
@@ -47,44 +47,44 @@
     {
      "name": "initrd",
      "asset": "linux-x86_64-initrd",
-     "sha256": "f21f2f080e50ceb87c0d9b756bd6cf96117227706223bcba189a3ac58c0f4fdd",
-     "size": 6549740,
+     "sha256": "dae6a7aee87a55cd79b41de3c6cd80583aff9b9c8431925f45862c4ca82260f1",
+     "size": 11379206,
      "gzip": false
     },
     {
      "name": "disk.img",
      "asset": "linux-x86_64-disk.img.gz",
-     "sha256": "b1e5803af7e75093f022e4993e29c16cf3f7e6632d556fc57b53677ae3a05200",
-     "size": 472010925,
+     "sha256": "7e695a16772fa57d4d1d5fb7783b3e5c56e8e8c7fe52392d92d6b54af2e38de6",
+     "size": 476844413,
      "gzip": true
     }
    ]
   },
   "android-arm64": {
-   "version": 1,
-   "onDisk": 550429918,
+   "version": 2,
+   "onDisk": 545862193,
    "disk": "userdata.img",
    "capacity": 60129542144,
    "files": [
     {
      "name": "Image",
      "asset": "android-arm64-Image.gz",
-     "sha256": "74dc273134018e911c2aa48953aa616659408324efd8fb04d95c26e5236d5ba1",
-     "size": 13410624,
+     "sha256": "a6a6f3fc63f03116eed14d655afc9db62f6046ff32ac8909a3d6f2ceb1dc28bd",
+     "size": 13434137,
      "gzip": true
     },
     {
      "name": "initrd",
      "asset": "android-arm64-initrd",
-     "sha256": "3173fc7fc881fec23c5dffdb4f2ead7769159f338a588dfda1d81f09d3b3ae01",
-     "size": 1852126,
+     "sha256": "abf07b7f60fa774882202d9d05423387b013670987629cda5c39aebb08721a24",
+     "size": 1855537,
      "gzip": false
     },
     {
      "name": "rootfs.img",
      "asset": "android-arm64-rootfs.img",
-     "sha256": "80342c4ca5ab2952428e679b820ac77c6bb6463db2123480a58d7b0a5f31e589",
-     "size": 509648896,
+     "sha256": "cd6f254955be588de5d6c8550238a628002b6f156b4c9dc9a6b2a6b2c14a0add",
+     "size": 505077760,
      "gzip": false
     }
    ]

@@ -24,31 +24,7 @@ for s in modules hwclock sysctl hostname bootmisc networking syslog; do rc-updat
 for s in dbus elogind udev-settle; do rc-update add $s default || true; done
 for s in mount-ro killprocs savecache; do rc-update add $s shutdown; done
 printf 'virtio_gpu\nvirtio_input\nvirtio_snd\nvirtiofs\n' > /etc/modules
-# At every start: the disk fills the space the app gave it, the clock follows the Mac's time zone, and the desktop gets its
-# directory for sockets (sound needs it; nothing else makes one, as the user is not logged in through PAM).
-cat > /etc/init.d/bootbox <<'S'
-#!/sbin/openrc-run
-description="Adapts the system to the Mac app"
-depend() { need localmount; before display-manager; }
-start() {
-	resize2fs /dev/vda >/dev/null 2>&1
-	z=$(sed -n 's/.*bootbox.tz=\([^ ]*\).*/\1/p' /proc/cmdline)
-	[ -n "$z" ] && [ -f "/usr/share/zoneinfo/$z" ] && ln -sf "/usr/share/zoneinfo/$z" /etc/localtime
-	mkdir -p /run/user/1000; chown bootbox:bootbox /run/user/1000; chmod 700 /run/user/1000
-	return 0
-}
-S
-chmod +x /etc/init.d/bootbox; rc-update add bootbox boot
-mkdir -p /etc/xdg/xfce4/xfconf/xfce-perchannel-xml
-cat > /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xsettings.xml <<'S'
-<?xml version="1.0" encoding="UTF-8"?>
-<channel name="xsettings" version="1.0">
-  <property name="Net" type="empty">
-    <property name="ThemeName" type="string" value="Adwaita-dark"/>
-    <property name="IconThemeName" type="string" value="Papirus"/>
-  </property>
-</channel>
-S
+R= sh /system.sh; rc-update add bootbox boot
 # The panel's starters: the programs themselves, not the "preferred application" entries, which have no icon here.
 d=/usr/share/applications; x=/etc/xdg/xfce4/panel/default.xml
 for p in xfce4-terminal-emulator:xfce4-terminal xfce4-file-manager:thunar xfce4-web-browser:firefox; do

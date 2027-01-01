@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The top row of the first home screen: time and date instead of the search field of an app that searches nothing. -->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:layout_width="match_parent" android:layout_height="match_parent"
+    android:orientation="vertical" android:gravity="center">
+    <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:format12Hour="h:mm" android:format24Hour="H:mm"
+        android:textColor="#ffffffff" android:textSize="56sp" android:fontFamily="sans-serif-light" android:includeFontPadding="false"
+        android:shadowColor="#50000000" android:shadowRadius="6" />
+    <TextClock android:layout_width="wrap_content" android:layout_height="wrap_content" android:format12Hour="EEEE, MMMM d" android:format24Hour="EEEE, MMMM d"
+        android:textColor="#e6ffffff" android:textSize="16sp" android:shadowColor="#50000000" android:shadowRadius="4" />
+</LinearLayout>

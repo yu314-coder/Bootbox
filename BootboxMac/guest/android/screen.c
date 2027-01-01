@@ -29,6 +29,9 @@
 #include <termios.h>
 #include <time.h>
 #include <unistd.h>
+#include <linux/vm_sockets.h>
+#include <poll.h>
+#include "line.h"
 
 #define SCREEN_FOURCC 0x34325258u /* XR24 */
 
@@ -85,7 +88,12 @@ static void close_display(void) {
 
 static int open_display(void) {
     int uw = shown_turn & 1 ? H : W, uh = shown_turn & 1 ? W : H;
-    card = open("/dev/dri/card0", O_RDWR | O_CLOEXEC);
+    for (int i = 0; i < 8 && card < 0; i++) {       /* the virtio display; the other node only hands out memory */
+        char p[32], name[32] = {0}; struct drm_version v = {.name_len = sizeof name - 1, .name = name};
+        snprintf(p, sizeof p, "/dev/%s/card%d", i < 4 ? "display" : "dri", i % 4);
+        card = open(p, O_RDWR | O_CLOEXEC);
+        if (card >= 0 && (ioctl(card, DRM_IOCTL_VERSION, &v) || strcmp(name, "virtio_gpu"))) { close(card); card = -1; }
+    }
     if (card < 0) return -1;
     uint32_t crtcs[8], conns[8];
     struct drm_mode_card_res r = {.crtc_id_ptr = (uintptr_t)crtcs, .connector_id_ptr = (uintptr_t)conns,
@@ -111,19 +119,21 @@ static int open_display(void) {
     return 0;
 }
 
+static int back = 1;
+/* the app has given the display its new shape */
+static void reshape(void) {
+    shown_turn = turn;
+    for (int i = 0; i < 10; i++) {                  /* the new size takes a moment to arrive */
+        close_display();
+        while (open_display()) { close_display(); nap(200); }
+        if (mode.hdisplay == (shown_turn & 1 ? H : W)) break;
+        nap(100);
+    }
+    back = 1;
+}
+
 /* RGBA to XRGB, then flip; the hidden buffer is always written whole, so nothing tears */
 static void show(const uint8_t *src, size_t stride) {
-    static int back = 1;
-    if (turn != shown_turn) {                       /* the app has given the display its new shape */
-        shown_turn = turn;
-        for (int i = 0; i < 10; i++) {              /* the new size takes a moment to arrive */
-            close_display();
-            while (open_display()) { close_display(); nap(200); }
-            if (mode.hdisplay == (shown_turn & 1 ? H : W)) break;
-            nap(100);
-        }
-        back = 1;
-    }
     int t = shown_turn, uw = t & 1 ? H : W, uh = t & 1 ? W : H;
     int w = uw < mode.hdisplay ? uw : mode.hdisplay, h = uh < mode.vdisplay ? uh : mode.vdisplay;
     for (int y = 0; y < h; y++) {
@@ -166,7 +176,17 @@ static int get_fd(int s) {
     return fd;
 }
 
+/* does the app draw for this system? (asked once by init, before Android starts) */
+static int gpu_check(void) {
+    struct sockaddr_vm a = {.svm_family = AF_VSOCK, .svm_cid = VMADDR_CID_HOST, .svm_port = BB_LINE_PORT};
+    uint32_t hello[6] = {BB_L_HELLO, 16, BB_LINE_MAGIC, BB_LINE_VERSION, 0, 0}, st[7];
+    int s = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0); struct pollfd p = {s, POLLIN, 0};
+    return s >= 0 && !connect(s, (struct sockaddr *)&a, sizeof a) && write(s, hello, sizeof hello) == sizeof hello &&
+           poll(&p, 1, 5000) == 1 && recv(s, st, sizeof st, MSG_WAITALL) == sizeof st && !st[4] && st[6];
+}
+
 static void relay(void) {
+    int gpu = access("/dev/bbgpu/on", F_OK) == 0;   /* the app shows the frames itself: only answer the composer */
     size_t need = (size_t)W * H * 4;
     for (;; nap(250)) {
         struct sockaddr_un a = {.sun_family = AF_UNIX, .sun_path = "/ipc/hwcomposer.sock"};
@@ -175,7 +195,8 @@ static void relay(void) {
             uint32_t meta[16]; int fd;
             while (get(s, meta, sizeof meta) == 0 && (fd = get_fd(s)) >= 0) {
                 size_t size = meta[6], stride = (size_t)W * 4;
-                void *p = size >= need ? mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+                void *p = size >= need && !gpu ? mmap(NULL, size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+                if (turn != shown_turn) reshape();
                 if (p != MAP_FAILED) { show(p, stride); munmap(p, size); }
                 close(fd);
                 if (send(s, "ok", 2, MSG_NOSIGNAL) != 2) break;
@@ -317,7 +338,8 @@ static void *control(void *arg) {
     return NULL;
 }
 
-int main(void) {
+int main(int argc, char **argv) {
+    if (argc > 1 && !strcmp(argv[1], "--gpu-check")) return !gpu_check();
     freopen("/dev/kmsg", "w", stderr); setvbuf(stderr, NULL, _IOLBF, 0);
     W = cmdline_int("bootbox.width="); H = cmdline_int("bootbox.height=");
     if (W <= 0 || H <= 0) { W = 1280; H = 800; }

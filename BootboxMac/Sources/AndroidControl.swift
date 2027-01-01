@@ -42,11 +42,18 @@ final class AndroidControl: ObservableObject {
     }
 
     private func started() {
-        run("while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 0.3; done") { [weak self] _, _ in
+        #if DEBUG
+        if ProcessInfo.processInfo.environment["BOOTBOX_EARLY"] != nil { ready = true; return }   // to look at a start that fails
+        #endif
+        run("while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 0.3; done")
+        // The home screen keeps its upright layout, squeezed, on a phone that lies on its side unless it is allowed to turn.
+        run("p=/data/data/com.android.launcher3/shared_prefs/com.android.launcher3.prefs.xml; i=0; while [ ! -s $p ] && [ $i -lt 20 ]; do sleep 0.3; i=$((i+1)); done; [ -s $p ] && ! grep -q pref_allowRotation $p && { am force-stop com.android.launcher3; x=$(sed 's#</map>#<boolean name=\"pref_allowRotation\" value=\"true\" /></map>#' $p); echo \"$x\" > $p; input keyevent 3; }; true") { [weak self] _, _ in
             guard let self else { return }
             self.ready = true
             // The charge first: Android switches itself off when a battery appears that is empty.
             self.run("dumpsys battery set ac 1; dumpsys battery set level 100; dumpsys battery set status 2; dumpsys battery set present 1")
+            // Awake while it is plugged in (the battery page can unplug it); the image's "never" shows up as "null" in the settings.
+            self.run("settings put global stay_on_while_plugged_in 7; [ \"$(settings get system screen_off_timeout)\" -le 1800000 ] || settings put system screen_off_timeout 1800000")
             // App packages from the web or the Files app may be installed without a detour through the settings.
             self.run("for p in com.android.documentsui com.bootbox.web com.android.providers.downloads com.android.providers.downloads.ui; do appops set $p REQUEST_INSTALL_PACKAGES allow; done; [ \"$(settings get global bootbox_name)\" = 1 ] || { settings put global device_name Bootbox; settings put global bootbox_name 1; }")
         }
@@ -127,11 +134,25 @@ extension Machine {
         Task { @MainActor in
             while !control.ready { try? await Task.sleep(for: .seconds(0.2)) }
             say("READY")
-            for line in text.split(separator: "\n") {
+            var lines = text.split(separator: "\n").map(String.init), next = 0
+            while true {
+                if next == lines.count {   // BOOTBOX_FOLLOW: what is added to the file later is run too
+                    guard ProcessInfo.processInfo.environment["BOOTBOX_FOLLOW"] != nil else { break }
+                    try? await Task.sleep(for: .seconds(0.2))
+                    lines = ((try? String(contentsOfFile: path, encoding: .utf8)) ?? "").split(separator: "\n").map(String.init)
+                    if lines.count < next { next = lines.count }
+                    continue
+                }
+                let line = lines[next]; next += 1
                 let p = line.split(separator: " ", maxSplits: 1).map(String.init), a = p.count > 1 ? p[1] : ""
                 switch p[0] {
                 case "sleep": try? await Task.sleep(for: .seconds(Double(a) ?? 1))
                 case "rotate": rotate(Int(a) ?? 1)
+                case "more": NotificationCenter.default.post(name: .init("bootbox-more"), object: a.isEmpty ? nil : a); try? await Task.sleep(for: .seconds(0.8)); NotificationCenter.default.post(name: .init("bootbox-more"), object: a.isEmpty ? nil : a)
+                case "size":
+                    let n = a.split(separator: " ").compactMap { Double($0) }
+                    if let w = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible }) { w.setContentSize(NSSize(width: n[0], height: n[1])); NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: w) }
+                case "full": NSApp.windows.first { $0.isVisible }?.toggleFullScreen(nil); try? await Task.sleep(for: .seconds(2))
                 case "key": control.key(Int(a) ?? 3)
                 case "shot": control.screenshot(shared: shared) { say("SHOT \($0?.lastPathComponent ?? "none")") }
                 case "install": control.install(URL(fileURLWithPath: a), shared: shared)
@@ -151,7 +172,11 @@ extension Machine {
         let n = a.split(separator: " ").compactMap { Double($0) }
         func at(_ x: Double, _ y: Double) -> NSPoint { NSPoint(x: x, y: w.frame.height - y) }
         func mouse(_ t: NSEvent.EventType, _ p: NSPoint) {
-            if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) { w.sendEvent(e) }
+            if let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                // a window in the background swallows the first click: give it to the view itself
+                guard !w.isKeyWindow, let v = content.hitTest(p) as? VZVirtualMachineView else { w.sendEvent(e); return }
+                switch t { case .leftMouseDown: v.mouseDown(with: e); case .leftMouseUp: v.mouseUp(with: e); case .leftMouseDragged: v.mouseDragged(with: e); default: v.mouseMoved(with: e) }
+            }
         }
         func pause(_ s: Double) async { try? await Task.sleep(for: .seconds(s)) }
         switch what {
