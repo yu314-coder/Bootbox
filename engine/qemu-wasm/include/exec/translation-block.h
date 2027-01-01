@@ -141,6 +141,7 @@ struct TranslationBlock {
     uintptr_t jmp_list_next[2];
     uintptr_t jmp_dest[2];
     uint32_t bb_links;           /* Bootbox: compiled groups that jump on from here (onelink) */
+    uint32_t bb_aot;             /* Bootbox: the `broken` word of the pre-translated unit it belongs to (bb-aot.c) */
 };
 
 /* The alignment given to TranslationBlock during allocation. */

@@ -487,6 +487,23 @@ static inline int cur_sub_buf_off_rel()
     return (int)sub_buf_ptr - (int)sub_buf;
 }
 
+/*
+ * bhint: which way the tests in compiled code usually go, as the standard custom section
+ * metadata.code.branch_hint. The host's compiler moves the paths marked as rare behind the function's
+ * hot code: a core running broad code (guest JavaScript) spent 47% of its time waiting for code to be
+ * fetched, and every guest memory access had its slow path in the middle. /bootbox-tune bhint=0: off.
+ */
+int bb_bhint = 1;
+#define BB_HINT_MAX 4096
+__thread uint32_t bb_hint[BB_HINT_MAX];     /* offset in sub_buf << 1 | likely, in code order */
+__thread uint32_t bb_hint_n;
+static void bb_hint_next(int likely)        /* the next instruction is an `if` or a br_if */
+{
+    if (bb_bhint && bb_hint_n < BB_HINT_MAX) {
+        bb_hint[bb_hint_n++] = (uint32_t)cur_sub_buf_off_rel() << 1 | likely;
+    }
+}
+
 #define LABEL_MAX 200
 
 struct label_placeholder {
@@ -2445,6 +2462,22 @@ bool tcg_op_supported(TCGOpcode op)
 
 static TCGOp *tcg_op_alloc(TCGOpcode opc, unsigned nargs);
 
+/* every helper some block has called, for code translated in advance: it knows them by name */
+static const TCGHelperInfo *bb_helpers[1024];
+static int bb_helpers_n;
+
+uint32_t bb_helper_find(const char *name)
+{
+    int n = MIN(qatomic_load_acquire(&bb_helpers_n), (int)ARRAY_SIZE(bb_helpers));
+    for (int i = 0; i < n; i++) {
+        const TCGHelperInfo *h = qatomic_read(&bb_helpers[i]);
+        if (h && !strcmp(h->name, name)) {
+            return (uint32_t)(uintptr_t)h->func;
+        }
+    }
+    return 0;
+}
+
 static void tcg_gen_callN(TCGHelperInfo *info, TCGTemp *ret, TCGTemp **args)
 {
     TCGv_i64 extend_free[MAX_CALL_IARGS];
@@ -2454,6 +2487,10 @@ static void tcg_gen_callN(TCGHelperInfo *info, TCGTemp *ret, TCGTemp **args)
 
     if (unlikely(g_once_init_enter(HELPER_INFO_INIT(info)))) {
         init_call_layout(info);
+        int bb_n = qatomic_fetch_inc(&bb_helpers_n);
+        if (bb_n < (int)ARRAY_SIZE(bb_helpers)) {
+            qatomic_set(&bb_helpers[bb_n], info);
+        }
         g_once_init_leave(HELPER_INFO_INIT(info), HELPER_INFO_INIT_VAL(info));
     }
 
@@ -2745,6 +2782,8 @@ static inline TCGReg tcg_regset_first(TCGRegSet d)
 #define ne_fprintf(...) \
     ({ int ret_ = fprintf(__VA_ARGS__); ret_ >= 0 ? ret_ : 0; })
 
+__thread FILE *bb_ops_dump;      /* regdump: where tcg_gen_code writes its ops */
+
 static void tcg_dump_ops(TCGContext *s, FILE *f, bool have_prefs)
 {
     char buf[128];
@@ -2919,6 +2958,12 @@ static void tcg_dump_ops(TCGContext *s, FILE *f, bool have_prefs)
                 {
                     TCGBar membar = op->args[k];
                     const char *b_op, *m_op;
+
+#if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
+                    if (bb_ops_dump) {
+                        ne_fprintf(f, "%x ", (unsigned)membar);     /* with this port's own bits */
+                    }
+#endif
 
                     switch (membar & TCG_BAR_SC) {
                     case 0:
@@ -4986,6 +5031,9 @@ static void tcg_reg_alloc_op(TCGContext *s, const TCGOp *op)
     TCGTemp *ts;
     TCGArg new_args[TCG_MAX_OP_ARGS];
     int const_args[TCG_MAX_OP_ARGS];
+#if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
+    te_op = op;             /* tereuse */
+#endif
 
     nb_oargs = def->nb_oargs;
     nb_iargs = def->nb_iargs;
@@ -6159,12 +6207,12 @@ static const uint8_t mod_header_d_sizes[] = {
     0x80, 0x80, 0x80, 0x80, 0x00,
     0x80, 0x80, 0x80, 0x80, 0x00,
 };
-/* locals: 2 x i32, 22 x i64 (5 temps, 16 registers, block ptr) [+ 3 x f32, f64, v128 for SSE] */
-static const uint8_t mod_header_d_locals[] = { 0x2, 0x2, 0x7f, 22, 0x7e };
-static const uint8_t mod_header_d_locals_fp[] = { 0x5, 0x2, 0x7f, 22, 0x7e, 3, 0x7d, 3, 0x7c, 4, 0x7b };
-/* + the xmmcache locals 35..53: 6 i64, 8 f32, 4 f64, the MXCSR-check i32 (tcg-target.c.inc WXC_*) */
-static const uint8_t mod_header_d_locals_xc[] = { 0x9, 0x2, 0x7f, 22, 0x7e, 3, 0x7d, 3, 0x7c, 4, 0x7b,
-                                                  6, 0x7e, 8, 0x7d, 4, 0x7c, 1, 0x7f };
+/* locals: 2 x i32, 28 x i64 (5 temps, 16 registers, block ptr, 6 for tereuse) [+ 3 x f32, f64, v128 for SSE] */
+static const uint8_t mod_header_d_locals[] = { 0x2, 0x2, 0x7f, 28, 0x7e };
+static const uint8_t mod_header_d_locals_fp[] = { 0x5, 0x2, 0x7f, 28, 0x7e, 3, 0x7d, 3, 0x7c, 4, 0x7b };
+/* + the xmmcache locals 41..65: 6 i64, 8 f32, 4 f64, the MXCSR-check i32, 6 v128 (tcg-target.c.inc WXC_*) */
+static const uint8_t mod_header_d_locals_xc[] = { 0xa, 0x2, 0x7f, 28, 0x7e, 3, 0x7d, 3, 0x7c, 4, 0x7b,
+                                                  6, 0x7e, 8, 0x7d, 4, 0x7c, 1, 0x7f, 6, 0x7b };
 static const uint8_t mod_header_d_loc_a[] = {
     0x20, 0x0, 0x28, 0, ENV_OFF, 0xad, 0x21, RL(14),     // R14 = ctx->env
     0x20, 0x0, 0x28, 0, STACK_OFF, 0xad, 0x21, RL(15),   // R15 = ctx->stack
@@ -6367,6 +6415,7 @@ struct bb_region_member {
     uint32_t helper_base, patch_base, npatch;
     bool fp;                     /* has float/SIMD locals */
     uint32_t gc_base, ngc;       /* its register loads and stores (gcache) */
+    uint32_t hint_base, nhint;   /* its branch hints (bhint) */
     bool sunk;                   /* the registers it writes stay in the locals (gcsink) */
 };
 static __thread struct {
@@ -6386,10 +6435,15 @@ static __thread struct {
     struct bb_gcent *gc;
     uint32_t ngc;
     bool gc_bad;
+    uint32_t *hint;              /* offset in the member's body << 1 | likely */
+    uint32_t nhint;
+    uint32_t *mhint;             /* the module's: offset in the function << 1 | likely */
+    uint32_t nmhint;
     uint8_t *out;
 } bbr;
+#define BB_REGION_HINTS (BB_REGION_MAX * (BB_HINT_MAX + 2))
 #define BB_REGION_OUT (BB_REGION_ARENA + BB_REGION_MAX * (WASM_HELPER_ADDED_TYPES_SECTION_MAX + \
-                       WASM_NUM_HELPER_FUNCS_MAX * 16) + 4096)
+                       WASM_NUM_HELPER_FUNCS_MAX * 16) + 4096 + BB_REGION_HINTS * 7)
 
 uint32_t bb_region_target(int i, int n);
 uint32_t bb_region_target(int i, int n)
@@ -6406,7 +6460,9 @@ bool bb_region_begin(void)
         bbr.patch = g_try_malloc(BB_REGION_MAX * BB_RPATCH_MAX * sizeof(struct bb_rpatch));
         bbr.out = g_try_malloc(BB_REGION_OUT);
         bbr.gc = g_try_malloc(BB_REGION_MAX * GC_PATCH_MAX * sizeof(struct bb_gcent));
-        if (!bbr.gc || !bbr.arena || !bbr.types || !bbr.helpers || !bbr.patch || !bbr.out) {
+        bbr.hint = g_try_malloc(BB_REGION_HINTS * sizeof(uint32_t));
+        bbr.mhint = g_try_malloc(BB_REGION_HINTS * sizeof(uint32_t));
+        if (!bbr.hint || !bbr.mhint || !bbr.gc || !bbr.arena || !bbr.types || !bbr.helpers || !bbr.patch || !bbr.out) {
             return false;
         }
     }
@@ -6415,6 +6471,7 @@ bool bb_region_begin(void)
     bbr.nfp = 0;
     bbr.arena_len = bbr.types_len = bbr.nhelpers = bbr.npatch = bbr.ngc = 0;
     bbr.gc_bad = !bb_gcache;
+    bbr.nhint = 0;
     return true;
 }
 
@@ -6492,6 +6549,10 @@ bool bb_region_capture(uint32_t tb, uint32_t t0, uint32_t t1)
     }
     memcpy(bbr.gc + bbr.ngc, bb_gcent, m->ngc * sizeof(struct bb_gcent));
     bbr.ngc += m->ngc;
+    m->hint_base = bbr.nhint;
+    m->nhint = bb_hint_n;
+    memcpy(bbr.hint + bbr.nhint, bb_hint, bb_hint_n * sizeof(uint32_t));
+    bbr.nhint += bb_hint_n;
     bbr.fp |= wasm_fp_locals;
     m->fp = wasm_fp_locals != 0;
     bbr.nfp += m->fp;
@@ -6577,7 +6638,7 @@ static uint8_t *bb_out_uleb5(uint8_t *p, uint32_t v)
 
 /* Assemble the captured members into one module. Returns its bytes (valid until the next
  * region on this thread) or NULL; the helper table indices to import go to *helpers / *nh. */
-#define GC_LOCAL_BASE 54     /* after the locals of mod_header_d_locals_xc */
+#define GC_LOCAL_BASE 66     /* after the locals of mod_header_d_locals_xc */
 static int bb_region_member_idx(uint32_t t)
 {
     for (int x = 0; t && x < bbr.n; x++) {
@@ -6632,6 +6693,7 @@ static uint8_t *bb_region_sink_out(uint8_t *p, const uint32_t *off)
     return p;
 }
 
+int bb_gc_fp;                /* /bootbox-tune gcfp */
 static int bb_region_gcache(uint32_t *off)
 {
     int8_t local[GC_MAX];
@@ -6668,9 +6730,9 @@ static int bb_region_gcache(uint32_t *off)
     /*
      * Not where it costs more than it saves: a store to a local on top of the store to memory, and a
      * reload after anything that leaves the locals behind. Measured slower: float code, a helper on the
-     * way (even one that rarely runs), loops that go through indirect jumps.
+     * way (even one that rarely runs), loops that go through indirect jumps. gcfp=1: float code too.
      */
-    if (!cyc || 2 * nfp >= ncyc) {
+    if (!cyc || (!bb_gc_fp && 2 * nfp >= ncyc)) {
         return 0;
     }
     for (int i = 0; i < bbr.n; i++) {
@@ -6854,6 +6916,53 @@ static void bb_region_chkcut(void)
     }
 }
 
+/* copy member m's code c..c+len to p; its branch hints move along */
+static uint8_t *bb_region_copy(uint8_t *p, const uint8_t *func, const struct bb_region_member *m,
+                               const uint8_t *c, uint32_t len, uint32_t *next)
+{
+    const uint8_t *body = bbr.arena + m->body_off;
+
+    memcpy(p, c, len);
+    while (*next < m->nhint) {
+        uint32_t h = bbr.hint[m->hint_base + *next];
+        const uint8_t *at = body + (h >> 1);
+        if (at >= c + len) {
+            break;
+        }
+        if (at >= c && (*at == 0x04 || *at == 0x0d)) {      /* not blanked since */
+            bbr.mhint[bbr.nmhint++] = (uint32_t)(p + (at - c) - func) << 1 | (h & 1);
+        }
+        ++*next;
+    }
+    return p + len;
+}
+
+/* put the section with the hints in front of the code section at hd; returns the module's end */
+static uint8_t *bb_region_hints(uint8_t *hd, uint8_t *end)
+{
+    static const char name[] = "metadata.code.branch_hint";
+    uint32_t nl = sizeof(name) - 1, len = 1 + nl + 5 + 5 + 5 + bbr.nmhint * 7;
+
+    if (!bbr.nmhint) {
+        return end;
+    }
+    memmove(hd + 6 + len, hd, end - hd);
+    *hd++ = 0x00;
+    hd = bb_out_uleb5(hd, len);
+    *hd++ = nl;
+    memcpy(hd, name, nl);
+    hd += nl;
+    hd = bb_out_uleb5(hd, 1);                       /* one function: the first after the imports */
+    hd = bb_out_uleb5(hd, bbr.nhelpers);
+    hd = bb_out_uleb5(hd, bbr.nmhint);
+    for (uint32_t i = 0; i < bbr.nmhint; i++) {
+        hd = bb_out_uleb5(hd, bbr.mhint[i] >> 1);
+        *hd++ = 1;
+        *hd++ = bbr.mhint[i] & 1;
+    }
+    return end + 6 + len;
+}
+
 int bb_region_members = 1;   /* /bootbox-tune regmem=0: only the head of a region can be entered */
 __thread uint32_t bb_region_link;   /* address of the `broken` word of the region being built, 0: none */
 uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
@@ -6999,6 +7108,7 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
     memcpy(p, mod_header_d_sizes, sizeof(mod_header_d_sizes));
     p += sizeof(mod_header_d_sizes);
     uint8_t *func = p;
+    bbr.nmhint = 0;
     if (cached || bb_region_link) {
         memcpy(p, mod_header_d_locals_xc, sizeof(mod_header_d_locals_xc));
         *p += 1;
@@ -7098,12 +7208,18 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
     for (int i = 0; i < k; i++) {
         *p++ = 0x0b;                                /* end of block i: member i starts here */
         const uint8_t *c = bbr.arena + bbr.m[i].code_off;
-        uint32_t cl = bbr.m[i].code_len;
+        uint32_t cl = bbr.m[i].code_len, nexth = 0;
+        if (bb_bhint) {
+            /* the prologue's `if (do_init)`: anything but a resume after unwinding */
+            const uint8_t *q = c + sizeof(mod_header_d_loc_a) - 10;
+            if (*q == 0x04) {
+                bbr.mhint[bbr.nmhint++] = (uint32_t)(p + (q - c) - func) << 1 | 1;
+            }
+        }
         if (fast) {
             /* the prologue up to its `loop`, then the end of the fast-entry block */
             uint32_t pl = bbr.m[i].body_off - bbr.m[i].code_off - MOD_HEADER_D_LOOP_LEN;
-            memcpy(p, c, pl);
-            p += pl;
+            p = bb_region_copy(p, func, &bbr.m[i], c, pl, &nexth);
             *p++ = 0x0b;
             c += pl;
             cl -= pl;
@@ -7115,16 +7231,14 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
                 struct bb_gcent *e = &bbr.gc[bbr.m[i].gc_base + x];
                 if (bb_region_sink_at(&bbr.m[i], e)) {
                     uint32_t len = body + e->off - c;
-                    memcpy(p, c, len);
-                    p += len;
+                    p = bb_region_copy(p, func, &bbr.m[i], c, len, &nexth);
                     c += len;
                     cl -= len;
                     p = bb_region_sink_out(p, gcoff);
                 }
             }
         }
-        memcpy(p, c, cl);
-        p += cl;
+        p = bb_region_copy(p, func, &bbr.m[i], c, cl, &nexth);
     }
     *p++ = 0x0b;                                    /* end loop */
     *p++ = 0x00;                                    /* unreachable */
@@ -7133,6 +7247,7 @@ uint8_t *bb_region_build(uint32_t *len, uint32_t **helpers, uint32_t *nh)
     bb_out_uleb5(hd + 1, func_len + 10);            /* section: count field + size field + body */
     bb_out_uleb5(hd + 6, 1);
     bb_out_uleb5(hd + 11, func_len);
+    p = bb_region_hints(hd, p);
     *len = p - bbr.out;
     *helpers = bbr.helpers;
     *nh = bbr.nhelpers;
@@ -7369,6 +7484,23 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
     tcg_optimize(s);
 
     reachable_code_pass(s);
+#if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
+    if (unlikely(bb_ops_dump)) {
+        /* /bootbox-tune regdump=1: the ops of a region member, before register allocation decides anything */
+        for (i = 0; i < s->nb_temps; i++) {
+            char nb[128];
+            const TCGTemp *ts = &s->temps[i];
+            fprintf(bb_ops_dump, "T %s %d %d", tcg_get_arg_str_ptr(s, nb, sizeof(nb), (TCGTemp *)ts), ts->type, ts->kind);
+            if (ts->kind == TEMP_GLOBAL) {
+                fprintf(bb_ops_dump, " %s %ld", ts->mem_base ? ts->mem_base->name : "?", (long)ts->mem_offset);
+            } else if (ts->kind == TEMP_CONST) {
+                fprintf(bb_ops_dump, " %" PRId64, ts->val);
+            }
+            fputc('\n', bb_ops_dump);
+        }
+        tcg_dump_ops(s, bb_ops_dump, false);
+    }
+#endif
     liveness_pass_0(s);
     liveness_pass_1(s);
 
@@ -7430,6 +7562,8 @@ int tcg_gen_code(TCGContext *s, TranslationBlock *tb, uint64_t pc_start)
 
 #if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
     sub_buf_ptr = sub_buf;
+    bb_hint_n = 0;
+    te_reset();
     tcg_out_init();
     gc_scan(s);             /* gcache */
     wasm_xc_scan(s);        /* xmmcache: env offsets of the helper calls' pointer arguments */

@@ -5,6 +5,7 @@ common_ss.add(when: 'CONFIG_TCG', if_true: files(
 tcg_ss.add(files(
   'tcg-all.c',
   'cpu-exec.c',
+  'bb-aot.c',
   'tb-maint.c',
   'tcg-runtime-gvec.c',
   'tcg-runtime.c',

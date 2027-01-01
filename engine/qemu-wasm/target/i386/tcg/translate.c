@@ -3156,8 +3156,10 @@ static inline MemOp sse_atom16(DisasContext *s)
 bool tcg_gen_bb_ldst128_env(bool is_ld, TCGv_i64 addr, TCGArg idx, MemOp memop, intptr_t ofs);  /* tcg/tcg-op-ldst.c */
 #ifdef TARGET_X86_64
 #define gen_ldst16(is_ld, addr, idx, mop, ofs) tcg_gen_bb_ldst128_env(is_ld, addr, idx, mop, ofs)
+bool tcg_gen_bb_mov128_env(intptr_t to, intptr_t from);
 #else
 #define gen_ldst16(is_ld, addr, idx, mop, ofs) false
+#define tcg_gen_bb_mov128_env(to, from) false
 #endif
 
 static inline void gen_ldo_env_A0(DisasContext *s, int offset, bool align)
@@ -3230,6 +3232,14 @@ static void gen_sty_env_A0(DisasContext *s, int offset, bool align)
     tcg_gen_addi_tl(s->tmp0, s->A0, 16);
     tcg_gen_ld_i128(t, tcg_env, offset + offsetof(YMMReg, YMM_X(1)));
     tcg_gen_qemu_st_i128(t, s->tmp0, mem_index, mop);
+}
+
+/* a vector register copied, len bytes */
+static void gen_mov_vec(int to, int from, int len)
+{
+    if (len != 16 || !tcg_gen_bb_mov128_env(to, from)) {
+        tcg_gen_gvec_mov(MO_64, to, from, len, len);
+    }
 }
 
 #include "decode-new.h"
@@ -7551,6 +7561,7 @@ void tcg_x86_init(void)
                       offsetof(CPUX86State, mmx_t0) < offsetof(CPUX86State, xmm_t0));
     wasm32_xc_lo = offsetof(CPUX86State, xmm_regs);
     wasm32_xc_hi = offsetof(CPUX86State, mmx_t0) + sizeof(MMXReg);
+    wasm32_xc_t0 = offsetof(CPUX86State, xmm_t0);
 #endif
 }
 

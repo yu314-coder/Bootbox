@@ -380,6 +380,13 @@ static void tcg_wasm_out_op_if_noret(TCGContext *s)
     tcg_wasm_out8(s, 0x40);
 }
 
+/* an `if` that is hardly ever (likely = 0) or nearly always (1) taken */
+static void tcg_wasm_out_op_if_hint(TCGContext *s, int likely)
+{
+    bb_hint_next(likely);
+    tcg_wasm_out_op_if_noret(s);
+}
+
 static void tcg_wasm_out_op_if_ret_i64(TCGContext *s)
 {
     tcg_wasm_out8(s, 0x04);
@@ -689,6 +696,8 @@ struct bb_rpatch {
     uint8_t inl;
 };
 extern int wasm_region_ind;
+static __thread const TCGOp *te_op;   /* the op being emitted */
+static void te_reset(void);
 static __thread int bb_ind_pending;   /* 1 + index of the IND patch waiting for its goto_ptr */
 __thread struct bb_rpatch bb_rpatch[BB_RPATCH_MAX];
 __thread int bb_rpatch_n;
@@ -726,8 +735,8 @@ int bb_one_link = 1;
  *   - the address and mask of the softmmu lookup table are kept the same way. They change only inside
  *     helpers with side effects (a lookup that misses leaves the compiled code with lddeopt=1).
  */
-#define GC_MAX 72
-#define GC_GLOBALS 56                /* of these, for globals; the rest for lookup tables */
+#define GC_MAX 60                    /* the last local, 66 + 60 + 1, still takes one byte */
+#define GC_GLOBALS 50                /* of these, for globals; the rest for lookup tables */
 #define GC_BIAS 0x10000              /* offsets in bb_gc_off are stored + this (tables lie below env) */
 #define GC_SPAN 4096                 /* env bytes covered */
 #define GC_PATCH_MAX 1024
@@ -972,17 +981,20 @@ static void tcg_wasm_out_op_i64_extend16_s(TCGContext *s)
  * The MXCSR check is cached the same way: its local is 1 = "checked: round-to-nearest, FTZ/DAZ
  * off"; the default 0 takes the exact softfloat path.
  */
-enum { WXC_I64, WXC_I32L, WXC_F32, WXC_F64 };  /* i64 local / low 32 bits of an i64 local / f32 / f64 */
+enum { WXC_I64, WXC_I32L, WXC_F32, WXC_F64, WXC_V128 };  /* i64 local / low 32 bits of an i64 local / f32 / f64 / v128 */
 #define WXC_NI64 6
 #define WXC_NF32 8
 #define WXC_NF64 4
-#define WXC_N (WXC_NI64 + WXC_NF32 + WXC_NF64)
-#define WXC_LOCAL0 35                            /* after the float locals 25..34 (FPL_*) */
-#define WXC_LOCAL(i) (WXC_LOCAL0 + (i))
-#define WXC_GUARD_LOCAL (WXC_LOCAL0 + WXC_N)
+#define WXC_NV128 6
+#define WXC_V0 (WXC_NI64 + WXC_NF32 + WXC_NF64)  /* first v128 entry */
+#define WXC_N (WXC_V0 + WXC_NV128)
+#define WXC_LOCAL0 41                            /* after the float locals 31..40 (FPL_*) */
+#define WXC_GUARD_LOCAL (WXC_LOCAL0 + WXC_V0)    /* then the v128 locals 60..65 */
+#define WXC_LOCAL(i) (WXC_LOCAL0 + (i) + ((i) >= WXC_V0))
+#define WXC_SCRATCH_V 40                         /* FPL_V128 + 3: only the AVX emitter uses it */
 typedef struct { int32_t off; int8_t kind; bool valid; uint32_t gen; } WxcEnt;   /* gen: new for every value put in the local */
 static __thread WxcEnt wxc[WXC_N];
-static __thread uint8_t wxc_rr[3];
+static __thread uint8_t wxc_rr[4];
 static __thread bool wxc_guard_valid;
 static __thread uint32_t wxc_gen, wxc_guard_gen;
 __thread bool wasm_xc_locals;                    /* this TB declares the cache locals (tcg.c) */
@@ -1025,9 +1037,10 @@ static bool wxc_scalar_fp(const void *func)
 
 static inline int wxc_size(int kind)
 {
-    return (kind == WXC_I64 || kind == WXC_F64) ? 8 : 4;
+    return kind == WXC_V128 ? 16 : (kind == WXC_I64 || kind == WXC_F64) ? 8 : 4;
 }
 
+static void wfp_simd(TCGContext *s, uint32_t op);
 static void wxc_reset(void)
 {
     for (int i = 0; i < WXC_N; i++) {
@@ -1080,9 +1093,9 @@ static int wxc_find_kind(int32_t off, int kind)
 /* a slot for a new entry of this kind (a free one, else round robin); not yet marked valid */
 static int wxc_alloc(int kind)
 {
-    int pool = kind == WXC_F32 ? 1 : kind == WXC_F64 ? 2 : 0;
-    int base = pool == 0 ? 0 : pool == 1 ? WXC_NI64 : WXC_NI64 + WXC_NF32;
-    int n = pool == 0 ? WXC_NI64 : pool == 1 ? WXC_NF32 : WXC_NF64;
+    int pool = kind == WXC_F32 ? 1 : kind == WXC_F64 ? 2 : kind == WXC_V128 ? 3 : 0;
+    int base = pool == 0 ? 0 : pool == 1 ? WXC_NI64 : pool == 2 ? WXC_NI64 + WXC_NF32 : WXC_V0;
+    int n = pool == 0 ? WXC_NI64 : pool == 1 ? WXC_NF32 : pool == 2 ? WXC_NF64 : WXC_NV128;
     int idx = -1;
     for (int j = 0; j < n; j++) {
         if (!wxc[base + j].valid) {
@@ -1115,6 +1128,14 @@ static void wxc_push(TCGContext *s, int idx, int want)
 {
     int have = wxc[idx].kind;
     tcg_wasm_out_op_local_get(s, WXC_LOCAL(idx));
+    if (have == WXC_V128) {                                     /* lane 0: f32x4 f64x2 i64x2 i32x4.extract_lane */
+        wfp_simd(s, want == WXC_F32 ? 0x1f : want == WXC_F64 ? 0x21 : want == WXC_I64 ? 0x1d : 0x1b);
+        tcg_wasm_out8(s, 0);
+        if (want == WXC_I32L) {
+            tcg_wasm_out_op_i64_extend_i32_u(s);
+        }
+        return;
+    }
     if (have == want) {
         if (want == WXC_I32L) {                                 /* upper bits of the local: don't care */
             tcg_wasm_out_op_i32_wrap_i64(s);
@@ -1156,6 +1177,82 @@ static void wxc_env(TCGContext *s)
 {
     tcg_wasm_out_op_global_get_r(s, TCG_AREG0);
     tcg_wasm_out_op_i32_wrap_i64(s);
+}
+
+/* a SIMD load or store at env + off (its address, and the value of a store, are on the stack) */
+static void wxc_simd_mem(TCGContext *s, uint32_t op, int32_t off)
+{
+    wfp_simd(s, op);
+    tcg_wasm_out_leb128_uint32_t(s, 0);
+    tcg_wasm_out_leb128_uint32_t(s, (uint32_t)off);
+}
+
+/*
+ * xmmcache bit 32: whole vector registers in v128 locals. A 16-byte load, a load that clears the rest of the
+ * register and a register copy leave one behind, scalar float operations keep it up to date, and copies and
+ * 16-byte stores read it. The store to env is then always 16 bytes, which any later load can be served from.
+ */
+static bool wxc_v128_on(void)
+{
+    return wxc_on() && (wasm_xmmcache_enabled & 32);
+}
+
+/* pushes the 16 bytes at env + off, keeping them as an entry */
+static void wxc_push_v128(TCGContext *s, int32_t off)
+{
+    int e = wxc_v128_on() && wxc_cacheable(off, 16) ? wxc_find_kind(off, WXC_V128) : -1;
+    if (e >= 0) {
+        tcg_wasm_out_op_local_get(s, WXC_LOCAL(e));
+        return;
+    }
+    if (!wxc_v128_on() || !wxc_cacheable(off, 16)) {
+        wxc_env(s);
+        wxc_simd_mem(s, 0x00, off);
+        return;
+    }
+    int lo8 = wxc_find(off, 8), lo4 = wxc_find(off, 4), hi8 = wxc_find(off + 8, 8);
+    if (lo4 >= 0) {
+        /* part of it was stored on its own just now: a load of all of it would wait for that store */
+        wxc_push(s, lo8 >= 0 ? lo8 : lo4, lo8 >= 0 ? WXC_F64 : WXC_F32);
+        wfp_simd(s, lo8 >= 0 ? 0x14 : 0x13);                    /* f64x2.splat, f32x4.splat */
+        tcg_wasm_out_op_local_set(s, WXC_SCRATCH_V);
+        if (lo8 < 0) {
+            wxc_env(s);
+            tcg_wasm_out_op_local_get(s, WXC_SCRATCH_V);
+            wxc_simd_mem(s, 0x56, off + 4);                     /* v128.load32_lane 1 */
+            tcg_wasm_out8(s, 1);
+            tcg_wasm_out_op_local_set(s, WXC_SCRATCH_V);
+        }
+        if (hi8 >= 0) {
+            tcg_wasm_out_op_local_get(s, WXC_SCRATCH_V);
+            wxc_push(s, hi8, WXC_I64);
+            wfp_simd(s, 0x1e);                                  /* i64x2.replace_lane 1 */
+        } else {
+            wxc_env(s);
+            tcg_wasm_out_op_local_get(s, WXC_SCRATCH_V);
+            wxc_simd_mem(s, 0x57, off + 8);                     /* v128.load64_lane 1 */
+        }
+        tcg_wasm_out8(s, 1);
+    } else {
+        wxc_env(s);
+        wxc_simd_mem(s, 0x00, off);
+    }
+    e = wxc_alloc(WXC_V128);
+    tcg_wasm_out_op_local_tee(s, WXC_LOCAL(e));
+    wxc_set(e, off, WXC_V128);
+}
+
+/* the value of kind `kind` on the stack goes to lane 0 of the register whose v128 entry was ve, and to env */
+static void wxc_commit_lane0(TCGContext *s, int ve, int32_t off, int val_local, bool f64)
+{
+    tcg_wasm_out_op_local_get(s, WXC_LOCAL(ve));
+    tcg_wasm_out_op_local_get(s, val_local);
+    wfp_simd(s, f64 ? 0x22 : 0x20);                             /* f64x2 / f32x4.replace_lane 0 */
+    tcg_wasm_out8(s, 0);
+    tcg_wasm_out_op_local_set(s, WXC_LOCAL(ve));
+    wxc_env(s);
+    tcg_wasm_out_op_local_get(s, WXC_LOCAL(ve));
+    wxc_simd_mem(s, 0x0b, off);
 }
 
 /* the load opcode for a kind (i64.load / i64.load32_u / f32.load / f64.load) */
@@ -1246,7 +1343,33 @@ static void wxc_mxcsr_check(TCGContext *s, const WasmFpInline *t)
 static void wxc_guard(TCGContext *s, const WasmFpInline *t)
 {
     wasm_xc_locals = true;
-    if (!wxc_guard_valid) {
+    int lo = MIN(t->round_off, MIN(t->ftz_off, t->daz_off));
+    int hi = MAX(t->round_off, MAX(t->ftz_off, t->daz_off));
+    if (!wxc_guard_valid && (wasm_xmmcache_enabled & 64) && hi - lo < 8) {
+        /*
+         * As a number, not as a comparison: WebKit does a comparison again wherever its result is tested,
+         * here with a 64-bit constant - five instructions for every float operation. The bytes are 0..3.
+         */
+        uint64_t mask = (0xffull << (8 * (t->round_off - lo))) | (0xffull << (8 * (t->ftz_off - lo))) |
+                        (0xffull << (8 * (t->daz_off - lo)));
+        wxc_env(s);
+        tcg_wasm_out_op_i64_load(s, 0, lo);
+        tcg_wasm_out_op_i64_const(s, (int64_t)mask);
+        tcg_wasm_out_op_i64_and(s);
+        tcg_wasm_out_op_local_tee(s, TMP64_4_IDX);
+        tcg_wasm_out_op_local_get(s, TMP64_4_IDX);
+        tcg_wasm_out_op_i64_const(s, 32);
+        tcg_wasm_out_op_i64_shr_u(s);
+        tcg_wasm_out_op_i64_or(s);
+        tcg_wasm_out_op_i32_wrap_i64(s);
+        tcg_wasm_out_op_i32_const(s, 1);
+        tcg_wasm_out8(s, 0x6b);                                 /* i32.sub */
+        tcg_wasm_out_op_i32_const(s, 31);
+        tcg_wasm_out8(s, 0x76);                                 /* i32.shr_u: 1 = ok */
+        tcg_wasm_out_op_local_set(s, WXC_GUARD_LOCAL);
+        wxc_guard_valid = true;
+        wxc_guard_gen = ++wxc_gen;
+    } else if (!wxc_guard_valid) {
         wxc_mxcsr_check(s, t);
         tcg_wasm_out_op_i32_eqz(s);
         tcg_wasm_out_op_local_set(s, WXC_GUARD_LOCAL);          /* 1 = ok */
@@ -1319,7 +1442,11 @@ static void wxc_reload_on_resume(TCGContext *s, int block_idx)
     for (int i = 0; i < WXC_N; i++) {
         if (wxc[i].valid) {
             wxc_env(s);
-            tcg_wasm_out_op_loadstore(s, wxc_load_op(wxc[i].kind), 0, (uint32_t)wxc[i].off);
+            if (wxc[i].kind == WXC_V128) {
+                wxc_simd_mem(s, 0x00, wxc[i].off);
+            } else {
+                tcg_wasm_out_op_loadstore(s, wxc_load_op(wxc[i].kind), 0, (uint32_t)wxc[i].off);
+            }
             tcg_wasm_out_op_local_set(s, WXC_LOCAL(i));
         }
     }
@@ -2688,6 +2815,7 @@ static void tcg_wasm_out_label_idx(TCGContext *s, int label)
 {
     int block_idx = wasm_alloc_block_idx(s);
     gc_unsunk = true;
+    te_reset();
     wasm_add_label_context(s, label, block_idx);
 
     tcg_wasm_out_op_end(s); // end if of the previous block
@@ -2719,6 +2847,9 @@ static void tcg_wasm_out_op_br_to_label(TCGContext *s, TCGLabel *l, bool br_if)
     int toploop_depth = 1;
     wxc_at_branch(l->id);
     if (br_if) {
+        if (l == s->exitreq_label) {
+            bb_hint_next(0);
+        }
         tcg_wasm_out_op_if_noret(s);
         toploop_depth++;
     }
@@ -2799,7 +2930,7 @@ static void tcg_wasm_out_chain(TCGContext *s)
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_ENV_IDX);
     tcg_wasm_out_op_i32_const(s, 0);
     tcg_wasm_out8(s, 0x4a);                                    /* i32.gt_s */
-    tcg_wasm_out_op_if_noret(s);
+    tcg_wasm_out_op_if_hint(s, 1);
 
     /*   slot = *(tb + ctx.export_vec_off); if (slot) */
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
@@ -2807,14 +2938,14 @@ static void tcg_wasm_out_chain(TCGContext *s)
     tcg_wasm_out_op_i32_add(s);
     tcg_wasm_out_op_i32_load(s, 0, 0);
     tcg_wasm_out_op_local_tee(s, TMP32_LOCAL_ENV_IDX);
-    tcg_wasm_out_op_if_noret(s);
+    tcg_wasm_out_op_if_hint(s, 1);
 
     /*     if (slot->tb == tb) { slot->used = 1; return_call_indirect(ctx, slot->fidx) } */
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_ENV_IDX);
     tcg_wasm_out_op_i32_load(s, 0, 0);
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
     tcg_wasm_out_op_i32_eq(s);
-    tcg_wasm_out_op_if_noret(s);
+    tcg_wasm_out_op_if_hint(s, 1);
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_ENV_IDX);
     tcg_wasm_out_op_i32_const(s, 1);
     tcg_wasm_out_op_i32_store(s, 0, INSTANCE_USED_OFF);
@@ -2901,6 +3032,9 @@ static void tcg_wasm_out_region_hook(TCGContext *s, int which)
     for (int i = 0; i < 9; i++) {
         tcg_wasm_out8(s, 0x01);
     }
+    if (which < 2) {
+        bb_hint_next(1);                    /* a direct jump stays linked */
+    }
     tcg_wasm_out_op_if_noret(s);
     if (r->stale && gc_on) {
         /* i32.const 0, or `no helper changed the registers on this pass`: the quick way */
@@ -2979,7 +3113,7 @@ static void tcg_wasm_out_goto_tb(TCGContext *s, int which)
     tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
     tcg_wasm_out_op_i32_const(s, 0);
     tcg_wasm_out_op_i32_ne(s);
-    tcg_wasm_out_op_if_noret(s);
+    tcg_wasm_out_op_if_hint(s, 1);
 
     if (!gc_stale && !gc_tstale) {
         tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
@@ -3334,6 +3468,21 @@ static void wfp_f64_const(TCGContext *s, double d)
 }
 
 /* Slow-path tail shared by the guarded shapes: end $slow, exact helper call, end $done. */
+/* the call itself, for the emitters that have more to do in the slow path */
+static void wfp_slow_body(TCGContext *s, const tcg_insn_unit *func, const TCGHelperInfo *info)
+{
+    int func_idx = get_wasm_helper_idx(s, (int)func);
+    if (func_idx < 0) {
+        func_idx = wasm_register_helper_alloc_num(s);
+        wasm_register_helper(s, func_idx, (int)func);
+        gen_func_type(s, info);
+    }
+    tcg_wasm_out_ctx_i32_load(s, HELPER_RET_TB_PTR_OFF);
+    tcg_wasm_out_op_i32_const(s, (int32_t)((intptr_t)s->code_ptr + bb_code_bias));
+    tcg_wasm_out_op_i32_store(s, 0, 0);
+    gen_func_wrapper_code(s, func, info, func_idx);
+}
+
 static void wfp_slow_call(TCGContext *s, const tcg_insn_unit *func, const TCGHelperInfo *info)
 {
     int func_idx = get_wasm_helper_idx(s, (int)func);
@@ -3429,7 +3578,7 @@ static bool tcg_wasm_out_fp_inline_x(TCGContext *s, const tcg_insn_unit *func,
             wxc_fp_operand(s, a2, wxc_on() ? wxc_argoff(2) : -1, kind);
             tcg_wasm_out_op_local_set(s, B);
         }
-        tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);           /* br_if $slow */
+        bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);           /* br_if $slow */
         tcg_wasm_out_op_i32_const(s, 0x45);                    /* CC_Z | CC_P | CC_C */
         tcg_wasm_out_op_i32_const(s, 0x01);                    /* CC_C */
         tcg_wasm_out_op_i32_const(s, 0x40);                    /* CC_Z */
@@ -3507,12 +3656,58 @@ static bool tcg_wasm_out_fp_inline_x(TCGContext *s, const tcg_insn_unit *func,
         bool to64 = x == WFPX_CVTSI2SD || x == WFPX_CVTSQ2SD;
         bool from64 = x == WFPX_CVTSQ2SS || x == WFPX_CVTSQ2SD;
         bool exact = x == WFPX_CVTSI2SD;
+        int32_t off = wxc_v128_on() ? wxc_argoff(1) : -1;
+        int fk = to64 ? WXC_F64 : WXC_F32, fe = -1, ve = -1;
         if (!exact) {
             tcg_wasm_out8(s, 0x02); tcg_wasm_out8(s, 0x40);   /* block $done */
             tcg_wasm_out8(s, 0x02); tcg_wasm_out8(s, 0x40);   /* block $slow */
-            wfp_ptr(s, env);
-            tcg_wasm_out_op_loadstore(s, 0x2d, 0, t->round_off);
-            tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);       /* br_if $slow */
+            if (off >= 0) {
+                wxc_guard(s, t);
+            } else {
+                wfp_ptr(s, env);
+                tcg_wasm_out_op_loadstore(s, 0x2d, 0, t->round_off);
+            }
+            bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);       /* br_if $slow */
+        }
+        if (off >= 0 && wxc_cacheable(off, 16)) {              /* xmmcache: the result stays in locals too */
+            ve = wxc_find_kind(off, WXC_V128);
+            wxc_kill(off, to64 ? 8 : 4);
+            fe = wxc_alloc(fk);
+            if (ve < 0) {
+                wfp_ptr(s, a1);
+            }
+            tcg_wasm_out_op_global_get_r(s, a2);
+            if (!from64) {
+                tcg_wasm_out_op_i32_wrap_i64(s);
+            }
+            tcg_wasm_out8(s, to64 ? (from64 ? 0xb9 : 0xb7) : (from64 ? 0xb4 : 0xb2));
+            if (ve >= 0) {
+                tcg_wasm_out_op_local_set(s, WXC_LOCAL(fe));
+                wxc_commit_lane0(s, ve, off, WXC_LOCAL(fe), to64);
+            } else {
+                tcg_wasm_out_op_local_tee(s, WXC_LOCAL(fe));
+                wfp_store(s, to64 ? WFP_SD : WFP_SS);
+            }
+            if (!exact) {
+                tcg_wasm_out_op_br(s, 1);                      /* br $done */
+                tcg_wasm_out_op_end(s);                        /* end $slow */
+                wfp_slow_body(s, func, info);
+                wxc_env(s);
+                tcg_wasm_out_op_loadstore(s, wxc_load_op(fk), 0, (uint32_t)off);
+                tcg_wasm_out_op_local_set(s, WXC_LOCAL(fe));
+                if (ve >= 0) {
+                    wxc_env(s);
+                    wxc_simd_mem(s, 0x00, off);
+                    tcg_wasm_out_op_local_set(s, WXC_LOCAL(ve));
+                }
+                tcg_wasm_out_op_end(s);                        /* end $done */
+            }
+            wxc_set(fe, off, fk);
+            if (ve >= 0) {
+                wxc_set(ve, off, WXC_V128);
+            }
+            wxc_call_handled = true;
+            return true;
         }
         wfp_ptr(s, a1);
         tcg_wasm_out_op_global_get_r(s, a2);
@@ -3552,7 +3747,7 @@ static bool tcg_wasm_out_fp_inline_x(TCGContext *s, const tcg_insn_unit *func,
         }
         wfp_isnan(s, a3, src_kind);
         tcg_wasm_out_op_i32_or(s);
-        tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);           /* br_if $slow */
+        bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);           /* br_if $slow */
         wfp_ptr(s, a1);
         wfp_load(s, a3, src_kind);
         tcg_wasm_out8(s, demote ? 0xb6 : 0xbb);                /* f32.demote_f64 / f64.promote_f32 */
@@ -3569,9 +3764,9 @@ static bool tcg_wasm_out_fp_inline_x(TCGContext *s, const tcg_insn_unit *func,
  * Bootbox: float/SIMD locals for the inlined SSE ops (wasm_reg_locals mode). Declared only in TBs
  * that use them (wasm_fp_locals, read by the function header in tcg.c): a, b, r per kind.
  */
-#define FPL_F32 25
-#define FPL_F64 28
-#define FPL_V128 31     /* 4 v128 locals (31-34): A, B, R and the AVX high-half result */
+#define FPL_F32 31
+#define FPL_F64 34
+#define FPL_V128 37     /* 4 v128 locals (37-40): A, B, R and the AVX high-half result */
 __thread bool wasm_fp_locals;
 
 static int wfp_local(int kind, int i)
@@ -3663,7 +3858,7 @@ static void wfp_emit_locals_256(TCGContext *s, const tcg_insn_unit *func, const 
     tcg_wasm_out8(s, 0x02); tcg_wasm_out8(s, 0x40);           /* block $done */
     tcg_wasm_out8(s, 0x02); tcg_wasm_out8(s, 0x40);           /* block $slow */
     wfp_mxcsr_check(s, t, env);
-    tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);               /* br_if $slow */
+    bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);               /* br_if $slow */
     for (int h = 0; h < 2; h++) {
         if (op != WFP_SQRT) {
             wfp_ptr(s, v);
@@ -3695,7 +3890,7 @@ static void wfp_emit_locals_256(TCGContext *s, const tcg_insn_unit *func, const 
             tcg_wasm_out_op_local_set(s, R[h]);
             /* a NaN result (NaN input, inf-inf, 0/0, sqrt(-1)) goes to softfloat */
             wfp_local_isnan(s, R[h], k);
-            tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);       /* br_if $slow */
+            bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);       /* br_if $slow */
         }
     }
     for (int h = 0; h < 2; h++) {                              /* commit: d = r */
@@ -3735,7 +3930,7 @@ static void wfp_emit_locals(TCGContext *s, const tcg_insn_unit *func, const TCGH
     int32_t d_off = xc ? wxc_argoff(1) : -1, v_off = xc ? wxc_argoff(2) : -1;
     int32_t s_off = xc ? wxc_argoff(src - WFP_ARG(0)) : -1;
     bool same = d_off >= 0 && d_off == v_off;                  /* legacy SSE: d == v, no upper copy */
-    int xe = -1;
+    int xe = -1, ve = -1;
 
     wasm_fp_locals = true;
     tcg_wasm_out8(s, 0x02); tcg_wasm_out8(s, 0x40);           /* block $done */
@@ -3756,7 +3951,7 @@ static void wfp_emit_locals(TCGContext *s, const tcg_insn_unit *func, const TCGH
      * RESULT is tested: add/sub/mul/div/sqrt of a NaN input always give a NaN, and d is written
      * after the test, so the slow path still sees the original inputs.
      */
-    tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);               /* br_if $slow */
+    bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);               /* br_if $slow */
 
     if (minmax) {
         /* FPU_MIN: lt(v, s) ? v : s     FPU_MAX: lt(s, v) ? v : s */
@@ -3784,13 +3979,14 @@ static void wfp_emit_locals(TCGContext *s, const tcg_insn_unit *func, const TCGH
         }
         tcg_wasm_out_op_local_set(s, R);
         wfp_local_isnan(s, R, kind);                           /* e.g. inf-inf, 0/0, sqrt(-1) */
-        tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);           /* br_if $slow */
+        bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);           /* br_if $slow */
     }
 
     /* commit: d = r; scalar ops keep v's upper lanes */
     if (xc) {
         /* bytes either path writes: lane 0, plus lanes 1-3 copied from v unless d == v */
         if (d_off >= 0) {
+            ve = same && wxc_v128_on() ? wxc_find_kind(d_off, WXC_V128) : -1;
             wxc_kill(d_off, same ? xsz : 16);
             if (wxc_cacheable(d_off, xsz)) {
                 xe = wxc_alloc(xk);
@@ -3799,12 +3995,20 @@ static void wfp_emit_locals(TCGContext *s, const tcg_insn_unit *func, const TCGH
             wxc_reset();
         }
     }
-    wfp_ptr(s, d);
-    tcg_wasm_out_op_local_get(s, R);
-    if (xe >= 0) {
-        tcg_wasm_out_op_local_tee(s, WXC_LOCAL(xe));
+    if (ve >= 0) {
+        if (xe >= 0) {
+            tcg_wasm_out_op_local_get(s, R);
+            tcg_wasm_out_op_local_set(s, WXC_LOCAL(xe));
+        }
+        wxc_commit_lane0(s, ve, d_off, R, kind == WFP_SD);
+    } else {
+        wfp_ptr(s, d);
+        tcg_wasm_out_op_local_get(s, R);
+        if (xe >= 0) {
+            tcg_wasm_out_op_local_tee(s, WXC_LOCAL(xe));
+        }
+        wfp_store(s, kind);
     }
-    wfp_store(s, kind);
     if (!vec && !same) {
         wfp_copy_upper(s, d, v, kind);
     }
@@ -3819,9 +4023,17 @@ static void wfp_emit_locals(TCGContext *s, const tcg_insn_unit *func, const TCGH
         wfp_load(s, d, kind);
         tcg_wasm_out_op_local_set(s, WXC_LOCAL(xe));
     }
+    if (ve >= 0) {
+        wxc_env(s);
+        wxc_simd_mem(s, 0x00, d_off);
+        tcg_wasm_out_op_local_set(s, WXC_LOCAL(ve));
+    }
     tcg_wasm_out_op_end(s);                                    /* end $done */
     if (xe >= 0) {
         wxc_set(xe, d_off, xk);
+    }
+    if (ve >= 0) {
+        wxc_set(ve, d_off, WXC_V128);
     }
     if (wxc_on()) {
         if (vec) {                                             /* packed: writes d (16 bytes) */
@@ -3916,7 +4128,7 @@ found:;
         wfp_isnan(s, src, kind);
         tcg_wasm_out_op_i32_or(s);
     }
-    tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);               /* br_if $slow */
+    bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);               /* br_if $slow */
 
     /* scratch = v OP s */
     wfp_ptr(s, scr);
@@ -3947,7 +4159,7 @@ found:;
     wfp_store(s, kind);
     if (!minmax) {
         wfp_isnan(s, scr, kind);                               /* e.g. inf-inf, 0/0, sqrt(-1) */
-        tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);           /* br_if $slow */
+        bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);           /* br_if $slow */
     }
 
     /* commit: d = scratch; scalar ops keep v's upper lanes */
@@ -4228,7 +4440,7 @@ static bool tcg_wasm_out_simd_inline(TCGContext *s, const tcg_insn_unit *func,
             tcg_wasm_out8(s, 0x02); tcg_wasm_out8(s, 0x40);   /* block $slow */
             wfp_ptr(s, WFP_ARG(0));
             tcg_wasm_out_op_loadstore(s, 0x2d, 0, t->round_off);   /* i32.load8_u: != nearest */
-            tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);       /* br_if $slow */
+            bb_hint_next(0); tcg_wasm_out8(s, 0x0d); tcg_wasm_out8(s, 0);       /* br_if $slow */
         }
         wfp_ptr(s, WFP_ARG(1));
         wsi_load(s, 2);
@@ -4621,7 +4833,7 @@ static bool tcg_wasm_out_div_inline(TCGContext *s, const TCGHelperInfo *info)
         tcg_wasm_out_op_i32_wrap_i64(s);
         tcg_wasm_out8(s, 0x4f);                                /* i32.ge_u */
     }
-    tcg_wasm_out_op_if_noret(s);
+    tcg_wasm_out_op_if_hint(s, 0);
     tcg_wasm_out_ld_deopt(s);
     tcg_wasm_out_op_end(s);
     env_cached = false;
@@ -4680,6 +4892,7 @@ static void tcg_wasm_out_call(TCGContext *s, const tcg_insn_unit *func,
     }
     if (!(info->flags & TCG_CALL_NO_SIDE_EFFECTS)) {
         gc_tstale = true;           /* a real helper: it may flush or grow a lookup table */
+        te_reset();
     }
     /* xmmcache: a real helper may write anything in env - unless it has no side effects */
     if (xc && !(wasm_reg_locals && (info->flags & TCG_CALL_NO_SIDE_EFFECTS))) {
@@ -4728,6 +4941,7 @@ static void tcg_wasm_out_call(TCGContext *s, const tcg_insn_unit *func,
 
     int target_block_idx = wasm_block_current_idx(s) + 1;
     tb_resumes = true;
+    te_reset();                     /* the locals are fresh when the code is resumed there */
     tcg_wasm_out_op_i64_const(s, target_block_idx);
     tcg_wasm_out_op_global_set(s, BLOCK_PTR_IDX);   /* resume point */
     tcg_wasm_out_op_end(s); // close if of this block (rewind skips this)
@@ -4745,7 +4959,7 @@ static void tcg_wasm_out_call(TCGContext *s, const tcg_insn_unit *func,
     tcg_wasm_out_op_i32_const(s, 1);
     tcg_wasm_out_ctx_i32_load(s, UNWINDING_OFF);
     tcg_wasm_out_op_i32_eq(s);
-    tcg_wasm_out_op_if_noret(s);
+    tcg_wasm_out_op_if_hint(s, 0);
     tcg_wasm_out_op_i32_const(s, 0);
     tcg_wasm_out_op_return(s);
     tcg_wasm_out_op_end(s);
@@ -4789,6 +5003,61 @@ void tb_target_set_jmp_target(const TranslationBlock *tb, int n,
     /* Always indirect, nothing to do */
 }
 
+/*
+ * tereuse (/bootbox-tune tereuse=0 turns it off): accesses through the same base register mostly stay in
+ * one page (a stack frame, the fields of an object), but each looked its page up again: 14 instructions,
+ * four of them loads. Locals remember, for the last two base registers used, the entry, its page and its
+ * addend. The next access through such a register is in that page if address - page <= 4096 - size, which
+ * also turns down one that runs into the next page; anything else does the full lookup.
+ * Only this vCPU changes its entries, in helpers and in lookups that miss: neither happens without
+ * leaving the code or ending the reuse, and so does a label. The one exception is the tag for writes: another
+ * vCPU marks it when it translates code from the page (tlb_reset_dirty), so a write reads the tag again.
+ */
+int bb_te_reuse = 1;
+uint32_t bb_te_stats[3] __attribute__((used)) = { 0x54455253 };    /* [1] lookups, [2] with a remembered entry */
+#define TE_LOCAL0 25
+#define TE_ENTRY(i) (TE_LOCAL0 + 3 * (i))
+#define TE_PAGE(i) (TE_LOCAL0 + 3 * (i) + 1)
+#define TE_ADDEND(i) (TE_LOCAL0 + 3 * (i) + 2)
+static __thread int te_key[2];          /* base register + 1 of each remembered entry, 0: none */
+static __thread bool te_read[2];        /* its tag for reads is known to be the clean page */
+static __thread int te_last;
+static void te_reset(void)
+{
+    te_key[0] = te_key[1] = 0;
+}
+
+/* the base register of the address of the current op: 1 + its index, or 0 */
+static int te_base(TCGContext *s, TCGTemp *a)
+{
+    TCGOp *op = (TCGOp *)te_op;
+    for (int n = 0; n < 24 && op; n++) {
+        if (a->kind == TEMP_GLOBAL) {
+            return temp_idx(a) + 1;
+        }
+        if (a->kind != TEMP_EBB) {
+            return 0;
+        }
+        op = QTAILQ_PREV(op, link);
+        if (!op || op->opc == INDEX_op_set_label) {
+            return 0;
+        }
+        int no = op->opc == INDEX_op_call ? TCGOP_CALLO(op) : tcg_op_defs[op->opc].nb_oargs;
+        for (int i = 0; i < no; i++) {
+            if (arg_temp(op->args[i]) != a) {
+                continue;
+            }
+            if (op->opc == INDEX_op_mov_i64 ||
+                (op->opc == INDEX_op_add_i64 && arg_temp(op->args[2])->kind == TEMP_CONST)) {
+                a = arg_temp(op->args[1]);
+                break;
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+
 /* the load of a lookup table's mask (which = 0) or address (1) is about to be emitted, 8 bytes read */
 static void gc_tlb_load(TCGContext *s, int mem_index, int which, int env_off)
 {
@@ -4822,6 +5091,49 @@ static uint8_t tcg_wasm_out_tlb_load(TCGContext *s, TCGReg addr, MemOpIdx oi, bo
     int mask_ofs = fast_ofs + offsetof(CPUTLBDescFast, mask);
     int table_ofs = fast_ofs + offsetof(CPUTLBDescFast, table);
     int add_off = offsetof(CPUTLBEntry, addend);
+    int te = -1;
+    bool known = false;
+
+    if (bb_te_reuse && bb_ld_deopt && wasm_reg_locals && te_op) {
+        int key = te_base(s, arg_temp(te_op->args[te_op->opc == INDEX_op_bb_ld128_env ||
+                                                  te_op->opc == INDEX_op_bb_st128_env ? 0 : 1]));
+        if (key) {
+            key |= mem_index << 16;
+            te = te_key[0] == key ? 0 : te_key[1] == key ? 1 : -1;
+            known = te >= 0;
+            te = known ? te : !te_last;
+            te_key[te] = key;
+            te_read[te] &= known;
+            te_last = te;
+            bb_te_stats[2] += known;
+        }
+        bb_te_stats[1]++;
+    }
+    if (known) {
+        /* miss = address - page > 4096 - size, or not aligned as it has to be, or the entry was marked */
+        tcg_wasm_out_op_global_get_r(s, addr);
+        tcg_wasm_out_op_local_get(s, TE_PAGE(te));
+        tcg_wasm_out_op_i64_sub(s);
+        tcg_wasm_out_op_i64_const(s, ~s->page_mask - s_mask);
+        tcg_wasm_out8(s, 0x56);                                /* i64.gt_u */
+        if (a_mask) {
+            tcg_wasm_out_op_global_get_r(s, addr);
+            tcg_wasm_out_op_i64_const(s, a_mask);
+            tcg_wasm_out_op_i64_and(s);
+            tcg_wasm_out_op_i64_const(s, 0);
+            tcg_wasm_out8(s, 0x52);                            /* i64.ne */
+            tcg_wasm_out_op_i32_or(s);
+        }
+        if (!is_ld || !te_read[te]) {
+            tcg_wasm_out_op_local_get(s, TE_ENTRY(te));
+            tcg_wasm_out_op_i32_wrap_i64(s);
+            tcg_wasm_out_op_i64_load(s, 0, is_ld ? offsetof(CPUTLBEntry, addr_read) : offsetof(CPUTLBEntry, addr_write));
+            tcg_wasm_out_op_local_get(s, TE_PAGE(te));
+            tcg_wasm_out8(s, 0x52);                            /* i64.ne */
+            tcg_wasm_out_op_i32_or(s);
+        }
+        tcg_wasm_out_op_if_hint(s, 0);
+    }
 
     tcg_wasm_out_op_global_get_r(s, addr);
     tcg_wasm_out_op_i64_const(s, s->page_bits - CPU_TLB_ENTRY_BITS);
@@ -4859,6 +5171,11 @@ static uint8_t tcg_wasm_out_tlb_load(TCGContext *s, TCGReg addr, MemOpIdx oi, bo
     
     tcg_wasm_out_op_i32_wrap_i64(s);
     tcg_wasm_out_op_local_tee(s, TMP32_LOCAL_0_IDX);
+    if (te >= 0) {
+        tcg_wasm_out_op_i64_extend_i32_u(s);
+        tcg_wasm_out_op_local_set(s, TE_ENTRY(te));
+        tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+    }
 
     off = is_ld ? offsetof(CPUTLBEntry, addr_read)
         : offsetof(CPUTLBEntry, addr_write);
@@ -4868,6 +5185,10 @@ static uint8_t tcg_wasm_out_tlb_load(TCGContext *s, TCGReg addr, MemOpIdx oi, bo
         off = 0;
     }
     tcg_wasm_out_op_i64_load(s, 0, (uint64_t)off);
+    if (te >= 0) {
+        /* the page: a tag that matches is the page, and the alignment bits when there are any to match */
+        tcg_wasm_out_op_local_tee(s, TE_PAGE(te));
+    }
 
     tcg_wasm_out_op_global_get_r(s, addr);
     if (a_mask < s_mask) {
@@ -4880,6 +5201,34 @@ static uint8_t tcg_wasm_out_tlb_load(TCGContext *s, TCGReg addr, MemOpIdx oi, bo
 
     tcg_wasm_out_op_i64_eq(s);
 
+    if (known) {
+        if (!is_ld && te_read[te]) {
+            /* reads after this one go by the page alone */
+            tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
+            tcg_wasm_out_op_i64_load(s, 0, offsetof(CPUTLBEntry, addr_read));
+            tcg_wasm_out_op_local_get(s, TE_PAGE(te));
+            tcg_wasm_out_op_i64_eq(s);
+            tcg_wasm_out_op_i32_and(s);
+        }
+        te_read[te] |= is_ld;
+        tcg_wasm_out_op_i32_eqz(s);
+        tcg_wasm_out_op_if_hint(s, 0);
+        tcg_wasm_out_ld_deopt(s);
+        tcg_wasm_out_op_end(s);
+        tcg_wasm_out_op_local_get(s, TE_ENTRY(te));
+        tcg_wasm_out_op_i32_wrap_i64(s);
+        tcg_wasm_out_op_i32_load(s, 0, add_off);
+        tcg_wasm_out_op_i64_extend_i32_u(s);
+        tcg_wasm_out_op_local_set(s, TE_ADDEND(te));
+        tcg_wasm_out_op_end(s);
+        env_cached = false;
+        tcg_wasm_out_op_local_get(s, TE_ADDEND(te));
+        tcg_wasm_out_op_global_get_r(s, addr);
+        tcg_wasm_out_op_i64_add(s);
+        tcg_wasm_out_op_local_set(s, TMP64_0_IDX);
+        return TMP64_0_IDX;
+    }
+
     if (bb_ld_deopt && wasm_reg_locals) {
         /* miss: leave compiled code (cold); hit: base = entry->addend + addr, no second test */
         tcg_wasm_out_op_local_get(s, TMP32_LOCAL_0_IDX);
@@ -4891,11 +5240,15 @@ static uint8_t tcg_wasm_out_tlb_load(TCGContext *s, TCGReg addr, MemOpIdx oi, bo
         }
         tcg_wasm_out_op_i32_load(s, 0, (uint64_t)off);
         tcg_wasm_out_op_i64_extend_i32_u(s);
+        if (te >= 0) {
+            tcg_wasm_out_op_local_tee(s, TE_ADDEND(te));
+            te_read[te] = is_ld;
+        }
         tcg_wasm_out_op_global_get_r(s, addr);
         tcg_wasm_out_op_i64_add(s);
         tcg_wasm_out_op_local_set(s, TMP64_0_IDX);
         tcg_wasm_out_op_i32_eqz(s);
-        tcg_wasm_out_op_if_noret(s);
+        tcg_wasm_out_op_if_hint(s, 0);
         tcg_wasm_out_ld_deopt(s);
         tcg_wasm_out_op_end(s);
         return TMP64_0_IDX;
@@ -5045,6 +5398,7 @@ static void tcg_wasm_out_qemu_ld(TCGContext *s, const TCGArg *args, bool is_64)
 
     int target_block_idx = wasm_block_current_idx(s) + 1;
     tb_resumes = true;
+    te_reset();                     /* the locals are fresh when the code is resumed there */
     tcg_wasm_out_op_i64_const(s, target_block_idx);
     tcg_wasm_out_op_global_set(s, BLOCK_PTR_IDX);   /* resume point */
 
@@ -5182,6 +5536,7 @@ static void tcg_wasm_out_qemu_st(TCGContext *s, const TCGArg *args, bool is_64)
 
     int target_block_idx = wasm_block_current_idx(s) + 1;
     tb_resumes = true;
+    te_reset();                     /* the locals are fresh when the code is resumed there */
     tcg_wasm_out_op_i64_const(s, target_block_idx);
     tcg_wasm_out_op_global_set(s, BLOCK_PTR_IDX);   /* resume point */
 
@@ -6294,6 +6649,55 @@ static void tcg_out_bb_ldst128(TCGContext *s, TCGOpcode opc, const TCGArg *args)
     bb_ldst_op_ptr = (const void *)cur_tci_ptr(s);
     tcg_tci_out_qemu_ldst(s, opc, a);
     base = tcg_wasm_out_tlb_load(s, args[0], args[1], is_ld);
+    MemOp size = get_memop(args[1]) & MO_SIZE;
+    int32_t ofs = args[2];
+    bool vc = wxc_v128_on() && wxc_cacheable(ofs, 16);
+    if (is_ld && size != MO_128 && ofs == wasm32_xc_t0) {
+        /* a memory operand: the rest of the scratch register does not matter */
+        int e = -1, k = size == MO_64 ? WXC_F64 : WXC_F32;
+        wxc_env(s);
+        tcg_wasm_out_op_local_get(s, base);
+        tcg_wasm_out_op_i32_wrap_i64(s);
+        tcg_wasm_out_op_loadstore(s, wxc_load_op(k), 0, 0);
+        if (vc) {
+            wxc_kill(ofs, 16);
+            e = wxc_alloc(k);
+            tcg_wasm_out_op_local_tee(s, WXC_LOCAL(e));
+        }
+        tcg_wasm_out_op_loadstore(s, size == MO_64 ? 0x39 : 0x38, 0, (uint32_t)ofs);   /* f64 / f32.store */
+        if (e >= 0) {
+            wxc_set(e, ofs, k);
+        } else if (wxc_on()) {
+            wxc_kill(ofs, 16);
+        }
+        return;
+    }
+    if (is_ld && (vc || size != MO_128)) {
+        int e = -1;
+        wxc_env(s);
+        tcg_wasm_out_op_local_get(s, base);
+        tcg_wasm_out_op_i32_wrap_i64(s);
+        wxc_simd_mem(s, size == MO_128 ? 0x00 : size == MO_64 ? 0x5d : 0x5c, 0);      /* v128.load, load64_zero, load32_zero */
+        if (vc) {
+            wxc_kill(ofs, 16);
+            e = wxc_alloc(WXC_V128);
+            tcg_wasm_out_op_local_tee(s, WXC_LOCAL(e));
+        }
+        wxc_simd_mem(s, 0x0b, ofs);
+        if (e >= 0) {
+            wxc_set(e, ofs, WXC_V128);
+        } else if (wxc_on()) {
+            wxc_kill(ofs, 16);
+        }
+        return;
+    }
+    if (!is_ld && vc) {
+        tcg_wasm_out_op_local_get(s, base);
+        tcg_wasm_out_op_i32_wrap_i64(s);
+        wxc_push_v128(s, ofs);
+        wxc_simd_mem(s, 0x0b, 0);
+        return;
+    }
     if (is_ld) {
         tcg_wasm_out_op_global_get_r_i32(s, TCG_AREG0);
         tcg_wasm_out_op_local_get(s, base);
@@ -6311,6 +6715,43 @@ static void tcg_out_bb_ldst128(TCGContext *s, TCGOpcode opc, const TCGArg *args)
     tcg_wasm_out_leb128_uint32_t(s, is_ld ? args[2] : 0);
     if (is_ld && wxc_on()) {
         wxc_kill(args[2], 16);
+    }
+}
+/* args: env offsets to, from (tcg_gen_bb_mov128_env): a vector register copied */
+static void tcg_out_bb_mov128(TCGContext *s, TCGOpcode opc, const TCGArg *args)
+{
+    int32_t to = args[0], from = args[1];
+
+    tcg_tci_out32(s, deposit32(0, 0, 8, opc));
+    tcg_tci_out32(s, to);
+    tcg_tci_out32(s, from);
+    if (!wxc_v128_on() || !wxc_cacheable(to, 16) || !wxc_cacheable(from, 16)) {
+        for (int i = 0; i < 16; i += 8) {                       /* halves: they may have been stored as such */
+            wxc_env(s);
+            wxc_env(s);
+            tcg_wasm_out_op_i64_load(s, 0, from + i);
+            tcg_wasm_out_op_i64_store(s, 0, to + i);
+        }
+        if (wxc_on()) {
+            wxc_kill(to, 16);
+        }
+        return;
+    }
+    wxc_kill(to, 16);
+    wxc_env(s);
+    wxc_push_v128(s, from);
+    int e = wxc_alloc(WXC_V128);
+    tcg_wasm_out_op_local_tee(s, WXC_LOCAL(e));
+    wxc_simd_mem(s, 0x0b, to);
+    wxc_set(e, to, WXC_V128);
+    for (int k = WXC_F32; k <= WXC_F64; k++) {                  /* the float in it, too */
+        int f = wxc_find_kind(from, k);
+        if (f >= 0) {
+            tcg_wasm_out_op_local_get(s, WXC_LOCAL(f));
+            int n = wxc_alloc(k);
+            tcg_wasm_out_op_local_set(s, WXC_LOCAL(n));
+            wxc_set(n, to, k);
+        }
     }
 }
 static void tcg_out_deposit_i32(TCGContext *s, TCGOpcode opc, TCGReg dest, TCGReg arg1, TCGReg arg2, int pos, int len)
@@ -6653,6 +7094,9 @@ static void tcg_out_op(TCGContext *s, TCGOpcode opc,
     case INDEX_op_bb_ld128_env:
     case INDEX_op_bb_st128_env:
         tcg_out_bb_ldst128(s, opc, args);
+        break;
+    case INDEX_op_bb_mov128_env:
+        tcg_out_bb_mov128(s, opc, args);
         break;
     case INDEX_op_qemu_ld_a32_i64:
     case INDEX_op_qemu_ld_a64_i64:

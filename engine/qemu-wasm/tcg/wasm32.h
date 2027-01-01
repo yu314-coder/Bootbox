@@ -1,6 +1,12 @@
 #ifndef TCG_WASM32_H
 #define TCG_WASM32_H
 
+/* pre-translated units (accel/tcg/bb-aot.c): how many entry blocks one call registers */
+#define BB_AOT_ENTS 256
+/* ctx.deopt_ptr as such a unit leaves it: run ctx.tb_ptr in the interpreter; 2: and forget the unit, it is broken */
+#define BB_AOT_INTERP 1
+#define BB_AOT_BROKEN 2
+
 struct wasmContext {
     // 0
     CPUArchState *env;
@@ -138,7 +144,7 @@ extern int wasm_fp_inline_enabled;   /* /bootbox-tune "fpinline=0" turns it off 
  * locals between instructions (the target's vector registers; set at target init, 0/0 = none).
  * Write-through - see tcg-target.c.inc. /bootbox-tune "xmmcache=0" turns it off.
  */
-extern int wasm32_xc_lo, wasm32_xc_hi;
+extern int wasm32_xc_lo, wasm32_xc_hi, wasm32_xc_t0;   /* t0: the scratch a memory operand is loaded into */
 extern int wasm_xmmcache_enabled;
 
 /*

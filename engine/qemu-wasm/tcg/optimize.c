@@ -2544,6 +2544,10 @@ void tcg_optimize(TCGContext *s)
         case INDEX_op_bb_st128_env:
             done = fold_bb_ldst128_env(&ctx, op);
             break;
+        case INDEX_op_bb_mov128_env:
+            remove_mem_copy_in(&ctx, op->args[0], op->args[0] + 15);
+            done = false;
+            break;
         case INDEX_op_qemu_st8_a32_i32:
         case INDEX_op_qemu_st8_a64_i32:
         case INDEX_op_qemu_st_a32_i32:

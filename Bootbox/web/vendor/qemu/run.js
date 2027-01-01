@@ -444,6 +444,9 @@
       // xmmcache (1.3 (16) engine, x86): scalar SSE registers stay in wasm locals inside a block instead of
       // going through memory at every operation; 31 = all parts, only in blocks with 2+ float operations.
       if (t.xmmcache) tune += "xmmcache=" + (t.xmmcache | 0) + "\n";
+      // aot=1 (1.3 (32) engine, x86): code translated in advance. pack.idx next to the engine holds blocks of
+      // programs people run here, compiled by an optimizing compiler; a block whose bytes match runs that.
+      if (t.aot) tune += "aot=1\n";
       // region=K (build 26 engine): a hot block is compiled together with the blocks its direct jumps lead
       // to, as ONE function, so those hops are branches instead of calls into another module instance
       // (WebKit: a loop spanning 2 blocks 9.6 -> 3.9 ns per iteration, 4 blocks 20.9 -> 7.3). Older engines ignore it.

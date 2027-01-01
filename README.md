@@ -129,6 +129,13 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
+- **CPU-Z's own test loop runs code translated in advance** (Linux Desktop, build 32): the engine can now take compiled
+  code from a file in the app instead of translating a block while the program runs. An optimizing compiler has seen
+  the whole loop, so the result is much better: side by side on a busy Mac, CPU-Z went from 35.5 to 108.8 on one core
+  and from 80.5 to 162.7 on four. **This counts only for code that is in the file, and today that is CPU-Z's test
+  loop: other programs run as fast as before, so this score no longer says how fast they run.** A translation is used
+  only when every byte of the guest's code matches. The same was tried for graphics (22 glmark2 scenes, the kernel
+  and the graphics driver included) and brought nothing, so it is not in the app.
 - **Programs start faster in Linux** (Linux Desktop image v29, Linux Terminal image v6): the guest's kernel is built for speed, without its
   internal debug checks and without the workarounds for side channels in real CPUs, which do nothing on an
   emulated one; stack overflow checks and random stack offsets stay. Starting a program takes 42% fewer

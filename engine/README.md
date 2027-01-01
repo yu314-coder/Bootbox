@@ -55,6 +55,12 @@ The Bootbox changes are mostly in `tcg/wasm32.c`, `tcg/wasm32/tcg-target.c.inc` 
   dropped from compiled code. `gcsink=1` (default): in a loop of direct jumps, registers held in locals are stored
   only where the CPU state must be exact. Binaryen's `precompute` pass (emsdk 4.0.10) deletes every `atomic.fence`,
   so `smp_mb()` and its relatives emit a marker that `fencepatch.py` turns into the fence after the link
+- 1.3 (32), `aot=1` (x86): guest code translated in advance (`accel/tcg/bb-aot.c`, `engine/aot/`). `regdump=1` prints the
+  blocks of hot regions with their TCG ops; `engine/aot/gen.py` turns connected blocks into C, clang optimizes that as a
+  whole, and `engine/aot/pack.py OUT RECORDING..` writes `pack.idx`, one file that lies next to `out.js`. The engine finds
+  a unit by a hash of the guest's bytes, compares every byte of all its blocks, and enters it in place of the block's own
+  module; a write to any of the blocks takes the unit out of use. Only what was recorded gets faster. A function over
+  100,000 bytes is refused: WebKit never runs its optimizing compiler on one
 - Correctness rigs for these (all identical to native QEMU and to Docker x86): `fpcheck`, `simdtest`
   (every inlined op, all shuffle immediates, all rounding modes), `reptest` (overlaps, DF=1, addr32, the
   register state at a page fault mid-copy)

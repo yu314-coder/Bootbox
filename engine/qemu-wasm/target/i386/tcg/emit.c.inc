@@ -182,10 +182,18 @@ static void gen_load_sse(DisasContext *s, TCGv temp, MemOp ot, int dest_ofs, boo
         tcg_gen_st16_tl(temp, tcg_env, dest_ofs);
         break;
     case MO_32:
+        if (dest_ofs == offsetof(CPUX86State, xmm_t0) &&
+            gen_ldst16(true, s->A0, s->mem_index, MO_LEUL, dest_ofs)) {
+            break;
+        }
         gen_op_ld_v(s, MO_32, temp, s->A0);
         tcg_gen_st32_tl(temp, tcg_env, dest_ofs);
         break;
     case MO_64:
+        if (dest_ofs == offsetof(CPUX86State, xmm_t0) &&
+            gen_ldst16(true, s->A0, s->mem_index, MO_LEUQ, dest_ofs)) {
+            break;
+        }
         gen_ldq_env_A0(s, dest_ofs);
         break;
     case MO_128:
@@ -330,7 +338,7 @@ static void gen_store_sse(DisasContext *s, X86DecodedInsn *decode, int src_ofs)
     bool aligned = sse_needs_alignment(s, decode, ot);
 
     if (!decode->op[0].has_ea) {
-        tcg_gen_gvec_mov(MO_64, decode->op[0].offset, src_ofs, vec_len, vec_len);
+        gen_mov_vec(decode->op[0].offset, src_ofs, vec_len);
         return;
     }
 
@@ -2009,7 +2017,7 @@ static void gen_VCVTSI2Sx(DisasContext *s, CPUX86State *env, X86DecodedInsn *dec
     int vec_len = vector_len(s, decode);
     TCGv_i32 in;
 
-    tcg_gen_gvec_mov(MO_64, decode->op[0].offset, decode->op[1].offset, vec_len, vec_len);
+    gen_mov_vec(decode->op[0].offset, decode->op[1].offset, vec_len);
 
 #ifdef TARGET_X86_64
     MemOp ot = decode->op[2].ot;
@@ -2094,7 +2102,7 @@ static void gen_VEXTRACTx128(DisasContext *s, CPUX86State *env, X86DecodedInsn *
         /* VEX-only instruction, no alignment requirements.  */
         gen_sto_env_A0(s, src_ofs, false);
     } else {
-        tcg_gen_gvec_mov(MO_64, decode->op[0].offset, src_ofs, 16, 16);
+        gen_mov_vec(decode->op[0].offset, src_ofs, 16);
     }
 }
 
@@ -2237,7 +2245,7 @@ static void gen_VMOVLPx(DisasContext *s, CPUX86State *env, X86DecodedInsn *decod
     int vec_len = vector_len(s, decode);
 
     tcg_gen_ld_i64(s->tmp1_i64, tcg_env, decode->op[2].offset + offsetof(XMMReg, XMM_Q(0)));
-    tcg_gen_gvec_mov(MO_64, decode->op[0].offset, decode->op[1].offset, vec_len, vec_len);
+    gen_mov_vec(decode->op[0].offset, decode->op[1].offset, vec_len);
     tcg_gen_st_i64(s->tmp1_i64, tcg_env, decode->op[0].offset + offsetof(XMMReg, XMM_Q(0)));
 }
 
@@ -2246,7 +2254,7 @@ static void gen_VMOVLPx_ld(DisasContext *s, CPUX86State *env, X86DecodedInsn *de
     int vec_len = vector_len(s, decode);
 
     tcg_gen_qemu_ld_i64(s->tmp1_i64, s->A0, s->mem_index, MO_LEUQ);
-    tcg_gen_gvec_mov(MO_64, decode->op[0].offset, decode->op[1].offset, vec_len, vec_len);
+    gen_mov_vec(decode->op[0].offset, decode->op[1].offset, vec_len);
     tcg_gen_st_i64(s->tmp1_i64, OP_PTR0, offsetof(ZMMReg, ZMM_Q(0)));
 }
 
@@ -2260,6 +2268,9 @@ static void gen_VMOVSD_ld(DisasContext *s, CPUX86State *env, X86DecodedInsn *dec
 {
     TCGv_i64 zero = tcg_constant_i64(0);
 
+    if (gen_ldst16(true, s->A0, s->mem_index, MO_LEUQ, decode->op[0].offset)) {
+        return;
+    }
     tcg_gen_qemu_ld_i64(s->tmp1_i64, s->A0, s->mem_index, MO_LEUQ);
     tcg_gen_st_i64(zero, OP_PTR0, offsetof(ZMMReg, ZMM_Q(1)));
     tcg_gen_st_i64(s->tmp1_i64, OP_PTR0, offsetof(ZMMReg, ZMM_Q(0)));
@@ -2270,7 +2281,7 @@ static void gen_VMOVSS(DisasContext *s, CPUX86State *env, X86DecodedInsn *decode
     int vec_len = vector_len(s, decode);
 
     tcg_gen_ld_i32(s->tmp2_i32, OP_PTR2, offsetof(ZMMReg, ZMM_L(0)));
-    tcg_gen_gvec_mov(MO_64, decode->op[0].offset, decode->op[1].offset, vec_len, vec_len);
+    gen_mov_vec(decode->op[0].offset, decode->op[1].offset, vec_len);
     tcg_gen_st_i32(s->tmp2_i32, OP_PTR0, offsetof(ZMMReg, ZMM_L(0)));
 }
 
@@ -2278,6 +2289,9 @@ static void gen_VMOVSS_ld(DisasContext *s, CPUX86State *env, X86DecodedInsn *dec
 {
     int vec_len = vector_len(s, decode);
 
+    if (vec_len == 16 && gen_ldst16(true, s->A0, s->mem_index, MO_LEUL, decode->op[0].offset)) {
+        return;
+    }
     tcg_gen_qemu_ld_i32(s->tmp2_i32, s->A0, s->mem_index, MO_LEUL);
     tcg_gen_gvec_dup_imm(MO_64, decode->op[0].offset, vec_len, vec_len, 0);
     tcg_gen_st_i32(s->tmp2_i32, OP_PTR0, offsetof(ZMMReg, ZMM_L(0)));

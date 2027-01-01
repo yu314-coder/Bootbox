@@ -1930,7 +1930,7 @@
             // gflush/tlbmin/deoptfast make a switch between programs about 2.5x cheaper; tlbgrow lets the address
             // lookup table double, up to 8192 entries, while a program that uses much memory runs (7-Zip +12%).
             const fullSpeed = Object.assign({ region: 8, indreg: 4, lddeopt: 1, hammock: 1 }, fastTci ? { fasttci: 1 } : {},
-              g.android ? {} : { xmmcache: 31, gflush: 4, tlbmin: 10, deoptfast: 1, tlbgrow: 13 });
+              g.android ? {} : { xmmcache: 31, gflush: 4, tlbmin: 10, deoptfast: 1, tlbgrow: 13, aot: 1 });
             if (cfg().q64safe6) setCfg({ q64safe6: undefined });   // a device an earlier version had slowed down
             // The app keeps this for the stop screen: which guest ran, how far it got and for how long.
             const guestState = (phase) => {

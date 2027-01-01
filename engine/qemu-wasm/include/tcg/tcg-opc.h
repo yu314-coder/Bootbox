@@ -243,10 +243,13 @@ DEF(qemu_st_a64_i128, 0, 3, 1,
 
 /*
  * 16 bytes between guest memory and env (an SSE register): address; MemOpIdx, env offset. No atomicity
- * beyond the two aligned 8-byte halves (tcg_gen_bb_ldst128_env, wasm backend only).
+ * beyond the two aligned 8-byte halves (tcg_gen_bb_ldst128_env, wasm backend only). A load of 4 or 8 bytes
+ * clears the rest of the 16.
  */
 DEF(bb_ld128_env, 0, 1, 2, TCG_OPF_CALL_CLOBBER | TCG_OPF_SIDE_EFFECTS | TCG_OPF_64BIT)
 DEF(bb_st128_env, 0, 1, 2, TCG_OPF_CALL_CLOBBER | TCG_OPF_SIDE_EFFECTS | TCG_OPF_64BIT)
+/* 16 bytes from env offset 2 to env offset 1 (tcg_gen_bb_mov128_env) */
+DEF(bb_mov128_env, 0, 0, 2, TCG_OPF_SIDE_EFFECTS | TCG_OPF_64BIT)
 
 /* Host vector support.  */
 

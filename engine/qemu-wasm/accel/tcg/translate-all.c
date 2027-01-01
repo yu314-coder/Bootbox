@@ -670,6 +670,73 @@ bool bb_links_broken(TranslationBlock *tb, int n)
  * breadth first, the TBs its direct jumps are linked to, up to kmax. NULL when the TB itself
  * cannot be re-translated; a successor that cannot is simply left out.
  */
+/*
+ * /bootbox-tune regdump=1: hand every region that would be built to the page's __bbRegionText, one text per member:
+ * its place, its guest code, where its jumps go and its ops (line ends as '|'). No region is built then.
+ */
+int bb_regdump;
+extern __thread FILE *bb_ops_dump;              /* tcg/tcg.c */
+
+#include <emscripten/em_js.h>
+EM_JS(void, bb_region_text, (const char *p), {
+        if (globalThis.__bbRegionText) { globalThis.__bbRegionText(UTF8ToString(p >>> 0)); }
+});
+
+static void bb_region_dump(CPUState *cpu, vaddr pc)
+{
+    static uint32_t serial;
+    uint32_t id = qatomic_fetch_inc(&serial);
+
+    for (int i = 0; i < bb_region_count(); i++) {
+        uint32_t t = bb_region_member_tb(i);
+        const TranslationBlock *tb = tcg_tb_lookup(t);
+        char *text = NULL;
+        size_t n = 0;
+        if (!tb) {
+            continue;
+        }
+        const uint8_t *code = qemu_map_ram_ptr(NULL, tb_page_addr0(tb));
+        bb_ops_dump = open_memstream(&text, &n);
+        bool ok = bb_tb_regen_member(cpu, (const void *)(uintptr_t)t, pc);
+        fclose(bb_ops_dump);
+        bb_ops_dump = NULL;
+        GString *g = g_string_new(NULL);
+        g_string_append_printf(g, "[regdump] %u %d/%d pc=%" PRIx64 " phys=%" PRIx64 " tc=%x tb=%x size=%d icount=%d flags=%x cflags=%x cs=%" PRIx64
+                               " s0=%x s1=%x ok=%d tlb=%d jc=%d pcoff=%d code=", id, i, bb_region_count(), (uint64_t)pc, (uint64_t)tb_page_addr0(tb), t,
+                               (uint32_t)(uintptr_t)tb, tb->size, tb->icount, tb->flags, tb->cflags, (uint64_t)tb->cs_base,
+                               bb_tb_slot(tb, 0), bb_tb_slot(tb, 1), ok,
+                               (int)(offsetof(CPUNegativeOffsetState, tlb.f[0]) - sizeof(CPUNegativeOffsetState)),
+                               wasm32_tb_state ? wasm32_tb_state->jc_off : 0, wasm32_tb_state ? wasm32_tb_state->pc_off : 0);
+        for (int k = 0; k < tb->size; k++) {
+            g_string_append_printf(g, "%02x", code[k]);
+        }
+        for (size_t k = 0; k < n; k++) {
+            if (text[k] == '\n') {
+                text[k] = '|';
+            }
+        }
+        for (int k = 0; k < 2; k++) {
+            uint32_t site = bb_region_ind_site(i, k);
+            struct bb_ind_site e = bb_ind_tab[BB_IND_SLOT(site)];
+            if (site && e.site == site) {
+                g_string_append_printf(g, " ind%d=%x,%x,%x,%x,%" PRIx64, k, e.target, e.more[0], e.more[1], e.more[2], (uint64_t)e.pc);
+            }
+        }
+        g_string_append_printf(g, " ops=%s", text ? text : "");
+        bb_region_text(g->str);
+        g_string_free(g, true);
+        free(text);
+    }
+}
+
+/* the block at t belongs to a unit translated in advance: a jump to it should get there, not into a copy */
+bool bb_aot_known(const TranslationBlock *tb);      /* bb-aot.c */
+static bool bb_has_aot(uint32_t t)
+{
+    const TranslationBlock *tb = tcg_tb_lookup(t);
+    return tb && bb_aot_known(tb);
+}
+
 static uint8_t *bb_region_compile1(CPUState *cpu, const void *tc_ptr, int kmax,
                            uint32_t *len, uint32_t **helpers, uint32_t *nh)
 {
@@ -697,7 +764,7 @@ static uint8_t *bb_region_compile1(CPUState *cpu, const void *tc_ptr, int kmax,
             uint32_t t = n < 2 ? bb_tb_slot(mtb, n)
                                : (wasm_region_ind == 1 || wasm_region_ind == 2
                                   ? bb_region_ind_target(cpu, i, n - 2) : 0);
-            if (!t || t == self || bb_region_has(t)) {
+            if (!t || t == self || bb_region_has(t) || bb_has_aot(t)) {
                 continue;
             }
             if (!bb_tb_regen_member(cpu, (const void *)(uintptr_t)t, pc)) {
@@ -714,7 +781,7 @@ static uint8_t *bb_region_compile1(CPUState *cpu, const void *tc_ptr, int kmax,
             for (int n = 0; n < 2; n++) {
                 uint32_t t = bb_region_ind_target(cpu, i, n);
                 /* indreg 4: indirect targets only take the slots the direct walk left free */
-                if (wasm_region_ind == 4 && t && bb_region_count() < kmax && !bb_region_has(t) &&
+                if (wasm_region_ind == 4 && t && bb_region_count() < kmax && !bb_region_has(t) && !bb_has_aot(t) &&
                     bb_tb_regen_member(cpu, (const void *)(uintptr_t)t, pc)) {
                     const TranslationBlock *ttb = tcg_tb_lookup(t);
                     bb_region_capture(t, bb_tb_slot(ttb, 0), bb_tb_slot(ttb, 1));
@@ -724,7 +791,7 @@ static uint8_t *bb_region_compile1(CPUState *cpu, const void *tc_ptr, int kmax,
                     if (!o || o == t) {
                         continue;
                     }
-                    if (wasm_region_ind == 4 && bb_region_count() < kmax && !bb_region_has(o) &&
+                    if (wasm_region_ind == 4 && bb_region_count() < kmax && !bb_region_has(o) && !bb_has_aot(o) &&
                         bb_tb_regen_member(cpu, (const void *)(uintptr_t)o, pc)) {
                         const TranslationBlock *ttb = tcg_tb_lookup(o);
                         bb_region_capture(o, bb_tb_slot(ttb, 0), bb_tb_slot(ttb, 1));
@@ -733,6 +800,10 @@ static uint8_t *bb_region_compile1(CPUState *cpu, const void *tc_ptr, int kmax,
                 }
             }
         }
+    }
+    if (unlikely(bb_regdump)) {
+        bb_region_dump(cpu, pc);            /* translates the members again: the captured code is gone */
+        return NULL;
     }
     bb_region_link = bb_links_register();
     uint8_t *mod = bb_region_build(len, helpers, nh);
@@ -827,6 +898,7 @@ TranslationBlock *tb_gen_code(CPUState *cpu,
         tb->pc = pc;
     }
     tb->cs_base = cs_base;
+    tb->bb_aot = 0;
     tb->flags = flags;
     tb->cflags = cflags;
     tb_set_page_addr0(tb, phys_pc);

@@ -923,6 +923,7 @@ static void tb_jmp_cache_inval_tb(TranslationBlock *tb)
  * In !user-mode, if @rm_from_page_list is set, call with the TB's pages'
  * locks held.
  */
+void bb_aot_invalidated(TranslationBlock *tb);          /* bb-aot.c */
 static void do_tb_phys_invalidate(TranslationBlock *tb, bool rm_from_page_list)
 {
     uint32_t h;
@@ -948,6 +949,9 @@ static void do_tb_phys_invalidate(TranslationBlock *tb, bool rm_from_page_list)
     if (rm_from_page_list) {
         tb_remove(tb);
     }
+#if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
+    bb_aot_invalidated(tb);
+#endif
 
     /* remove the TB from the hash list */
     tb_jmp_cache_inval_tb(tb);

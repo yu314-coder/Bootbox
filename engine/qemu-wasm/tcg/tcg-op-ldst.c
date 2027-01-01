@@ -520,18 +520,36 @@ static void maybe_free_addr64(TCGv_i64 a64)
 int bb_ldst16 = 1;
 bool tcg_gen_bb_ldst128_env(bool is_ld, TCGv_i64 addr, TCGArg idx, MemOp memop, intptr_t ofs)
 {
-    extern int bb_ld_deopt, wasm_reg_locals;
+    extern int bb_ld_deopt, wasm_reg_locals, wasm_xmmcache_enabled;
     MemOp atom = memop & MO_ATOM_MASK;
 
+    bool whole = (memop & MO_SIZE) == MO_128;       /* else a load of 4 or 8 bytes, the rest cleared */
     if (!bb_ldst16 || !bb_ld_deopt || !wasm_reg_locals || tcg_ctx->addr_type != TCG_TYPE_I64 ||
-        ((tcg_ctx->gen_tb->cflags & CF_PARALLEL) && atom != MO_ATOM_NONE && atom != MO_ATOM_IFALIGN_PAIR)) {
+        (whole ? (tcg_ctx->gen_tb->cflags & CF_PARALLEL) && atom != MO_ATOM_NONE && atom != MO_ATOM_IFALIGN_PAIR
+               : !is_ld || !(wasm_xmmcache_enabled & 32))) {
         return false;
     }
     check_max_alignment(get_alignment_bits(memop));
     tcg_gen_req_mo(is_ld ? TCG_MO_LD_LD | TCG_MO_ST_LD : TCG_MO_LD_ST | TCG_MO_ST_ST);
-    memop = (memop & ~MO_ATOM_MASK) | MO_ATOM_NONE;
+    if (whole) {
+        memop = (memop & ~MO_ATOM_MASK) | MO_ATOM_NONE;
+    }
     tcg_gen_op3(is_ld ? INDEX_op_bb_ld128_env : INDEX_op_bb_st128_env,
                 tcgv_i64_arg(addr), make_memop_idx(memop, idx), ofs);
+    return true;
+}
+
+/* A vector register copied: 16 bytes of env. False: the caller has to do it (/bootbox-tune xmmcache without 32). */
+bool tcg_gen_bb_mov128_env(intptr_t to, intptr_t from)
+{
+    extern int wasm_reg_locals, wasm_xmmcache_enabled;
+
+    if (!wasm_reg_locals || !(wasm_xmmcache_enabled & 32)) {
+        return false;
+    }
+    if (to != from) {
+        tcg_gen_op2(INDEX_op_bb_mov128_env, to, from);
+    }
     return true;
 }
 

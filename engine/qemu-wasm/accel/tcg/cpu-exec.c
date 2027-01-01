@@ -240,6 +240,12 @@ static TranslationBlock *tb_htable_lookup(CPUState *cpu, vaddr pc,
 
 #if defined(EMSCRIPTEN) && !defined(CONFIG_TCG_INTERPRETER)
 extern __thread uint64_t bb_last_lookup_pc;
+/* the live TB for that place and state, if there is one (bb-aot.c) */
+TranslationBlock *bb_tb_find(CPUState *cpu, vaddr pc, uint64_t cs_base, uint32_t flags, uint32_t cflags);
+TranslationBlock *bb_tb_find(CPUState *cpu, vaddr pc, uint64_t cs_base, uint32_t flags, uint32_t cflags)
+{
+    return tb_htable_lookup(cpu, pc, cs_base, flags, cflags);
+}
 /* Bootbox regions (translate-all.c): where pc sits in a jump cache, and what a lookup would use */
 uint32_t bb_jc_entry_off(vaddr pc);
 uint32_t bb_curr_cflags(CPUState *cpu);

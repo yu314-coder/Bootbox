@@ -307,6 +307,7 @@ struct instance_info {
     uint32_t disp;      /* regtier: dispatcher entries of a block compiled alone (BB_DISP_DONE: no upgrade) */
     uint16_t samples;   /* regsamp: interrupt requests that found the vCPU here */
     uint16_t tries;     /* regions built for this block because of them */
+    uint32_t aot;       /* pre-translated unit: this block's number in it (read by the unit) */
 };
 #define BB_DISP_DONE 0xffffffffu
 QEMU_BUILD_BUG_ON(offsetof(struct instance_info, fidx) != 4);
@@ -347,6 +348,7 @@ __thread static int to_remove_instance_idx = 0;
  * bb_st_tci++ on each interpreted block made the cache line it shares with read-mostly engine globals bounce
  * between the cores (Android, 4 vCPUs: CoreMark 2450 -> 1350 from one build to the next, by data layout alone). */
 int bb_stats;
+extern int bb_aot;                  /* aot=1: guest code translated in advance (accel/tcg/bb-aot.c) */
 uint32_t bb_st_compile, bb_st_evict, bb_st_capruns, bb_st_tci, bb_st_refused, bb_st_disp;
 uint32_t bb_st_tbgen;               /* accel/tcg/translate-all.c */
 uint32_t bb_st_halt;                /* system/cpus.c: idle waits */
@@ -419,17 +421,32 @@ static void check_instance_garbage_collected()
  * Bootbox regmem: one region instance can be registered for several TBs (its members), each with a
  * slot of its own. The module is freed when its last slot goes; the live cap counts modules.
  */
-static __thread uint8_t *fidx_refs;
+static __thread uint16_t *fidx_refs;
 static __thread int fidx_refs_n;
 static void fidx_refs_set(int fidx, int n)
 {
     if (fidx >= fidx_refs_n) {
         int nn = fidx + 8192;
-        fidx_refs = g_realloc(fidx_refs, nn);
-        memset(fidx_refs + fidx_refs_n, 0, nn - fidx_refs_n);
+        fidx_refs = g_realloc(fidx_refs, nn * sizeof(*fidx_refs));
+        memset(fidx_refs + fidx_refs_n, 0, (nn - fidx_refs_n) * sizeof(*fidx_refs));
         fidx_refs_n = nn;
     }
     fidx_refs[fidx] = n;
+}
+
+/* the block of slot e stops running in e->fidx (the slot stays): frees that function when nothing else uses it */
+static void bb_instance_drop(struct instance_info *e)
+{
+    if (e->fidx < fidx_refs_n && fidx_refs[e->fidx] > 1) {
+        fidx_refs[e->fidx]--;
+        return;
+    }
+    if (e->fidx < fidx_refs_n) {
+        fidx_refs[e->fidx] = 0;
+    }
+    removeFunction_one(e->fidx);
+    instance_alive_local--;
+    qatomic_dec(&instance_alive_global);
 }
 
 static void remove_instance_running_local()
@@ -1214,11 +1231,26 @@ static void tci_qemu_st(CPUArchState *env, uint64_t taddr, uint64_t val,
     }
 }
 
+/* bb_mov128_env: the env offsets to and from are the two words behind the instruction */
+#define BB_MOV128() do { \
+        uint64_t *to_ = (uint64_t *)((uint8_t *)env + tb_ptr[0]); \
+        const uint64_t *from_ = (const uint64_t *)((uint8_t *)env + tb_ptr[1]); \
+        tb_ptr += 2; \
+        to_[0] = from_[0]; \
+        to_[1] = from_[1]; \
+    } while (0)
+
 /* bb_ld128_env, bb_st128_env: r0 is the env offset */
 static __attribute__((noinline)) void tci_bb_ldst128(CPUArchState *env, uint64_t taddr, uint32_t ofs, MemOpIdx oi,
                                                      const void *tb_ptr, uint64_t *ptr, bool is_ld)
 {
     uint8_t *reg = (uint8_t *)env + ofs;
+    if ((get_memop(oi) & MO_SIZE) != MO_128) {       /* 4 or 8 bytes, the rest cleared */
+        uint64_t v = tci_qemu_ld(env, taddr, oi, tb_ptr, ptr);
+        ((uint64_t *)reg)[0] = v;
+        ((uint64_t *)reg)[1] = 0;
+        return;
+    }
     uint64_t host = tlb_load(env, taddr, get_memop(oi), ptr, is_ld);
 
     if (host) {
@@ -2016,6 +2048,9 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
             BB_ST_ORDER();
             tci_bb_ldst128(env, regs[r1], r0, oi, tb_ptr, ptr, false);
             break;
+        case INDEX_op_bb_mov128_env:
+            BB_MOV128();
+            break;
 
         case INDEX_op_mb:
             /* Ensure ordering for all kinds */
@@ -2035,7 +2070,7 @@ static uintptr_t tcg_qemu_tb_exec_tci_full(CPUArchState *env, uint32_t *start, i
  * concurrently, so a thread that loses the race waits until the values are in place.
  */
 const WasmFpInline *wasm32_fp_inline;
-int wasm32_xc_lo, wasm32_xc_hi;
+int wasm32_xc_lo, wasm32_xc_hi, wasm32_xc_t0 = -1;
 int wasm_xmmcache_enabled;
 const WasmSimdInline *wasm32_simd_inline;
 /*
@@ -2621,6 +2656,9 @@ __attribute__((noinline)) uintptr_t tci_hot_loop(CPUArchState *env, uint32_t *st
             BB_ST_ORDER();
             tci_bb_ldst128(env, R[r1], r0, oi, tb_ptr, ptr, false);
             break;
+        case INDEX_op_bb_mov128_env:
+            BB_MOV128();
+            break;
         case INDEX_op_qemu_st_a64_i32:
         case INDEX_op_qemu_st_a64_i64:
             tci_args_ldst(insn, &r0, &r1, &oi, tb_ptr, &ptr);
@@ -2905,6 +2943,9 @@ void bootbox_tune_init(void)
                 qatomic_set(&bootbox_tsc_lockfree, v != 0);
             } else if (!strcmp(key, "fasttci")) {
                 wasm_fast_tci = v != 0;
+            } else if (!strcmp(key, "regdump")) {
+                extern int bb_regdump;      /* accel/tcg/translate-all.c */
+                bb_regdump = v;
             } else if (!strcmp(key, "regionhot") && v >= 0 && v <= 16) {
                 wasm_region_hot = v;
             } else if (!strcmp(key, "region") && v >= 0 && v <= 8) {
@@ -2932,6 +2973,9 @@ void bootbox_tune_init(void)
                 bb_gcache = v < 0 || v > 2 ? 1 : v;
             } else if (!strcmp(key, "tso")) {
                 bb_tso = v;
+            } else if (!strcmp(key, "gcfp")) {
+                extern int bb_gc_fp;
+                bb_gc_fp = v != 0;
             } else if (!strcmp(key, "gcsink")) {
                 extern int bb_gc_sink;
                 bb_gc_sink = v;
@@ -2941,6 +2985,12 @@ void bootbox_tune_init(void)
             } else if (!strcmp(key, "ldst16")) {
                 extern int bb_ldst16;     /* tcg/tcg-op-ldst.c */
                 bb_ldst16 = v != 0;
+            } else if (!strcmp(key, "tereuse")) {
+                extern int bb_te_reuse;
+                bb_te_reuse = v != 0;
+            } else if (!strcmp(key, "bhint")) {
+                extern int bb_bhint;
+                bb_bhint = v != 0;
             } else if (!strcmp(key, "chkcut")) {
                 extern int bb_chk_cut;
                 bb_chk_cut = v != 0;
@@ -2996,6 +3046,8 @@ void bootbox_tune_init(void)
                 bb_tci_fuse = v;
             } else if (!strcmp(key, "gcmem") && v >= 0 && v <= 1000000) {
                 bb_gc_mem_every = v;
+            } else if (!strcmp(key, "aot")) {
+                bb_aot = v != 0;
             } else if (!strcmp(key, "stats")) {
                 bb_stats = v;   /* 2 = also the cold-op histogram */
             } else if (!strcmp(key, "tlbstats")) {
@@ -3023,6 +3075,55 @@ static inline struct instance_info *bb_instance_of(void *tb_ptr)
 /* regtier: the block of entry e (compiled alone, running as fidx) proved very hot - put a region in
  * its place. Returns the function to run now. Called from the dispatcher: none of this thread's
  * compiled blocks is on the stack. */
+extern int bb_aot;
+int bb_aot_enter(CPUState *cpu, const void *tc_ptr, uint32_t *idx, uint32_t (*ents)[2], int *nents);
+
+uint32_t bb_aot_lefts[4];
+/* a pre-translated unit left with ctx.deopt_ptr set to a request instead of an op */
+static uintptr_t __attribute__((noinline)) bb_aot_left(CPUArchState *env)
+{
+    int why = (int)(uintptr_t)ctx.deopt_ptr;
+
+    ctx.deopt_ptr = NULL;
+    bb_aot_lefts[why & 3]++;
+    if (why == BB_AOT_BROKEN && instance_live_local(ctx.tb_ptr)) {
+        struct instance_info *e = bb_instance_of(ctx.tb_ptr);
+        bb_instance_drop(e);
+        e->tb = NULL;
+        instance_free_slots[instance_free_n++] = e - instance_running;
+        instance_running_local--;
+        *(uint32_t *)((uint32_t)ctx.tb_ptr + export_vec_off) = 0;
+    }
+    return tci_exec(env);
+}
+
+/* Enter the unit's other entry blocks for the function fidx, taking the place of what they run in now */
+static void bb_aot_entries(int fidx, uint32_t (*ents)[2], int n)
+{
+    for (int i = 0; i < n; i++) {
+        void *mt = (void *)(uintptr_t)ents[i][0];
+        if (instance_live_local(mt)) {
+            struct instance_info *e = bb_instance_of(mt);
+            if (e->fidx == fidx) {
+                continue;
+            }
+            bb_instance_drop(e);
+            e->fidx = fidx;
+            e->disp = BB_DISP_DONE;
+            e->aot = ents[i][1];
+            e->tries = BB_REGION_TRIES;             /* never replaced by a region */
+            fidx_refs_set(fidx, (fidx < fidx_refs_n ? fidx_refs[fidx] : 0) + 1);
+        } else {
+            if (instance_free_n == 0 && instance_slots_hw >= INSTANCE_RUNNING_LEN) {
+                break;
+            }
+            add_instance_running_local(fidx, mt, true);
+            bb_instance_of(mt)->aot = ents[i][1];
+            bb_instance_of(mt)->tries = BB_REGION_TRIES;
+        }
+    }
+}
+
 static int bb_region_upgrade(CPUArchState *env, struct wasmContext *c, struct instance_info *e, int fidx)
 {
     void *tb = (void *)c->tb_ptr;
@@ -3141,7 +3242,7 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
             ctx.regs_ptr = (uint64_t *)regs;
             res = ((wasm_func_ptr)(fidx))(&ctx);
             if (ctx.deopt_ptr) {
-                res = tci_exec_deopt(env);
+                res = (uintptr_t)ctx.deopt_ptr <= BB_AOT_BROKEN ? bb_aot_left(env) : tci_exec_deopt(env);
             } else if ((res & TB_EXIT_MASK) == TB_EXIT_REQUESTED && (res & ~TB_EXIT_MASK) &&
                        bb_region_tier && bb_region_samples) {
                 void *at = bb_tb_code_ptr(res & ~TB_EXIT_MASK);
@@ -3176,6 +3277,31 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
             uint32_t members[16];
             int nmembers = 0;
             fidx = 0;
+            if (bb_aot) {
+                static __thread uint32_t ents[BB_AOT_ENTS][2];
+                uint32_t idx = 0;
+                int ne = 0, f = bb_aot_enter(env_cpu(env), ctx.tb_ptr, &idx, ents, &ne);
+                if (f > 0) {
+                    /*
+                     * Counted as one more user of f: a program started again is a second copy in memory, bound to the
+                     * same function (addFunction returns the slot it already has), and dropping the first copy's entry
+                     * must not free the slot.
+                     */
+                    int users = f < fidx_refs_n ? fidx_refs[f] : 0;
+                    if (users) {
+                        fidx_refs[f]++;             /* held: adding the entry may sweep old ones out */
+                    }
+                    add_instance_running_local(f, ctx.tb_ptr, users > 0);
+                    if (users) {
+                        fidx_refs[f]--;
+                    }
+                    bb_instance_of(ctx.tb_ptr)->disp = BB_DISP_DONE;
+                    bb_instance_of(ctx.tb_ptr)->aot = idx;
+                    bb_instance_of(ctx.tb_ptr)->tries = BB_REGION_TRIES;
+                    bb_aot_entries(f, ents, ne);
+                    continue;
+                }
+            }
             if (bb_share_on && bb_share_has(key, gen)) {
                 fidx = instantiate_wasm(key, gen, 1);      /* compiled on another vCPU (block or region) */
                 shared_in = fidx > 0;
@@ -3260,7 +3386,7 @@ uintptr_t QEMU_DISABLE_CFI tcg_qemu_tb_exec(CPUArchState *env,
                 ctx.regs_ptr = (uint64_t *)regs;
                 res = ((wasm_func_ptr)(fidx))(&ctx);
                 if (ctx.deopt_ptr) {
-                    res = tci_exec_deopt(env);
+                    res = (uintptr_t)ctx.deopt_ptr <= BB_AOT_BROKEN ? bb_aot_left(env) : tci_exec_deopt(env);
                 }
             } else {
                 /*
