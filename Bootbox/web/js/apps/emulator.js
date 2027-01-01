@@ -55,7 +55,7 @@
       base: "vendor/qemu-desktop/", engineBase: "vendor/qemu-aload/", url: "", ram: 1536, gui: true,
       tune: { max: 40000, tsc: 1, lazywasm: 1, share: 1, gcmem: 300, regtier: 200000 }, fastTci: true, cpuModelId: "Bootbox x86-64 (emulated in WebAssembly)",
       gpu: true, directDisplay: true,   // same reason as x64pw
-      pack: { key: "linux-desktop", v: 29, api: [1, 1] } },
+      pack: { key: "linux-desktop", v: 30, api: [1, 2], resume: { ram: 1536, cpus: 8 } } },
     // directDisplay (desktop v21 + build 24 engine): the guest's Xorg draws on a virtio GPU and the viewer reads
     // that screen straight from the engine's memory; pointer and keys go to a virtio tablet + keyboard through the
     // engine's input mailbox (bbdirect.js). No VNC server, no encoding, no network hop. Needs the GPU bridge (its
@@ -143,8 +143,10 @@
       // time a frame went to the page) and makes 2 device accesses per frame instead of 4: glmark2 scenes +7..81%.
       // v29 (Dec 2026): guest kernel built for speed, without the debug checks and the workarounds for real-CPU
       // side channels (no effect on an emulated CPU): 42% fewer instructions to start a program.
-      { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v29/qemu-desktop29-rootfs.data.gz",
-        name: "qemu-desktop29-rootfs-1249599488.data.gz", mb: 427, size: 427290597 },
+      // v30 (Jan 2027): the same system with a started desktop in it (/pack/vm.state, engine/desktop-state): a start
+      // continues from there and shows the desktop in seconds instead of booting for half a minute.
+      { url: "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v30/qemu-desktop30-rootfs.data.gz",
+        name: "qemu-desktop30-rootfs-1474205367.data.gz", mb: 492, size: 491788993 },
     ] },
     // Android is a full AOSP x86_64 userspace on Bootbox's QEMU guest kernel.
     // The rootfs is download-on-demand; the x86_64 engine is shared with Linux.
@@ -1950,7 +1952,18 @@
             const userJit = biosJit();   // UEFI Setup's compile threshold
             const tune = Object.assign({}, g.tune || {}, iosBase, userJit ? { jit: userJit } : {}, fullSpeed);
             if (g.gui) { try { panel64.showGui(); } catch (e) {} }   // the start-up card shows on the (still empty) screen
+            // An image that carries a started desktop (linux-desktop v30, /pack/vm.state) continues from it instead of
+            // booting: the desktop is there in seconds. The saved machine has its own memory size, core count and
+            // processor features, so it is used only when the settings ask for that machine; anything else boots
+            // normally. Fewer cores than it was saved with are fine: the guest switches the others off.
+            const savedVm = g._pack ? g._pack.resume : g.pack && g.pack.resume;
+            const wantCores = Math.max(g.minCores || 1, Math.min(g.maxCores || 8, +coresSel.value || (args && +args.cores) || 0));
+            const resume = savedVm && wantCores && wantCores <= savedVm.cpus && ramMB === savedVm.ram && g.directDisplay && g.gpu && cfg().gpu !== "off" &&
+              !biosKernelArgs() && ALL_CPU_FEATURES.every((f) => (biosCpuFlags() || "").split(",").includes("+" + f))
+              ? { cpus: wantCores, size: directSize().join("x") } : undefined;
+            if (savedVm) console.log("[state] " + (resume ? "continuing the saved desktop with " + resume.cpus + " cores" : "booting (settings differ from the saved desktop's)"));
             await window.QEMU_WASM.run({
+              resume,
               screen_container: panel64.termHost,
               base: g.base || "vendor/qemu/",   // per-guest engine/rootfs dir (qemu-aload = the Python/Wine Alpine)
               // an updated guest image (ensureRootfs): its file in the imports store, file table and QEMU arguments
@@ -1966,7 +1979,7 @@
               vnc: NET_BASE + "/vnc",   // noVNC GUI bridge: netstack /vnc endpoint -> vn.Dial(guest x11vnc:5900)
               ram: ramMB,
               tbSizeMB: g.tbSizeMB, diskCacheMB: g.diskCacheMB,
-              smp: (window.__q64Smp = Math.max(g.minCores || 1, Math.min(g.maxCores || 8, +coresSel.value || (args && +args.cores) || 0)) || undefined),
+              smp: resume ? ((window.__q64Smp = wantCores), savedVm.cpus) : (window.__q64Smp = wantCores || undefined),
               tune,   // engine JIT tunables (run.js writes /bootbox-tune; build-84+ engine reads it)
               compressedVnc: !!g.android,
               touchGuest: !!g.android,   // touches go straight to Android's touchscreen (run.js installDirectTouch)

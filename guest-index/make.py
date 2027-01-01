@@ -29,6 +29,7 @@ for e in entries:
         end = f["end"]
     assert end == rec["rawSize"]
     if e.get("args"): rec["args"] = e["args"]
+    if e.get("resume"): rec["resume"] = e["resume"]   # a started machine in the image: its memory (MB) and cores
     if e.get("notes"): rec["notes"] = e["notes"]
     out["guests"].setdefault(e["guest"], []).append(rec)
 json.dump(out, open(os.path.join(here, "guests.json"), "w"), indent=1)

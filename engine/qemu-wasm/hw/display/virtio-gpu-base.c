@@ -14,6 +14,7 @@
 #include "qemu/osdep.h"
 
 #include "hw/virtio/virtio-gpu.h"
+#include "sysemu/runstate.h"
 #include "migration/blocker.h"
 #include "qapi/error.h"
 #include "qemu/error-report.h"
@@ -84,6 +85,20 @@ static void virtio_gpu_notify_event(VirtIOGPUBase *g, uint32_t event_type)
 {
     g->virtio_config.events_read |= event_type;
     virtio_notify_config(&g->parent_obj);
+}
+
+/*
+ * Bootbox: a machine continued from a saved state was saved with another screen size than this window has (xres/yres).
+ * The size is not part of the state, so tell the guest to ask again once it runs.
+ */
+static VMChangeStateEntry *bb_resized;
+static void virtio_gpu_resumed(void *opaque, bool running, RunState state)
+{
+    if (running) {
+        qemu_del_vm_change_state_handler(bb_resized);
+        bb_resized = NULL;
+        virtio_gpu_notify_event(opaque, VIRTIO_GPU_EVENT_DISPLAY);
+    }
 }
 
 static void virtio_gpu_ui_info(void *opaque, uint32_t idx, QemuUIInfo *info)
@@ -206,6 +221,10 @@ virtio_gpu_base_device_realize(DeviceState *qdev,
 
     g->req_state[0].width = g->conf.xres;
     g->req_state[0].height = g->conf.yres;
+
+    if (runstate_check(RUN_STATE_INMIGRATE)) {
+        bb_resized = qemu_add_vm_change_state_handler(virtio_gpu_resumed, g);
+    }
 
     g->hw_ops = &virtio_gpu_ops;
     for (i = 0; i < g->conf.max_outputs; i++) {

@@ -52,6 +52,7 @@ static QemuMutex aot_lock;
 static uint32_t *aot_fn, aot_nfn;                     /* helpers the pack calls, and their names */
 static const char **aot_fname;
 static uint32_t aot_base;                           /* the pack's own constants */
+static uint32_t aot_said;                            /* the message that it is used was printed */
 static int aot_state;                               /* 0: not loaded, 1: ready, -1: none */
 
 EM_JS(int, bb_aot_js_index, (uint32_t lenp), {
@@ -94,9 +95,19 @@ EM_JS(void, bb_aot_note, (int what, int u, int k, uint32_t pc), {
         if (globalThis.__aotnote) { globalThis.__aotnote(what, u, k, pc >>> 0); }
 });
 
+/*
+ * The AVX enable bit decides only whether VEX instructions are legal. A block recorded without the bit holds none (pack.py
+ * clears it then) and is the same code with AVX on or off.
+ */
+#define AOT_ANY HF_AVX_EN_MASK
+static inline bool aot_flags_ok(uint32_t flags, const struct aot_imem *m)
+{
+    return !((flags ^ m->flags) & ~(m->flags & AOT_ANY ? 0 : AOT_ANY));
+}
+
 static uint32_t aot_hash(const uint8_t *p, uint32_t n, uint32_t flags)
 {
-    uint32_t h = 2166136261u ^ flags;
+    uint32_t h = 2166136261u ^ (flags & ~AOT_ANY);
     for (uint32_t i = 0; i < n; i++) {
         h = (h ^ p[i]) * 16777619u;
     }
@@ -166,6 +177,9 @@ static bool aot_load(void)
             }
             st = 1;
         }
+        if (st < 0) {
+            fprintf(stderr, "Code translated in advance: the file could not be read\n");
+        }
         qatomic_set(&aot_state, st);
     }
     qemu_mutex_unlock(&aot_lock);
@@ -175,18 +189,19 @@ static bool aot_load(void)
 static bool aot_same(const TranslationBlock *tb, const struct aot_imem *m)
 {
     tb_page_addr_t a = tb_page_addr0(tb);
-    return tb->size == m->size && tb->icount == m->icount && tb->flags == m->flags && tb->cs_base == m->cs &&
+    return tb->size == m->size && tb->icount == m->icount && aot_flags_ok(tb->flags, m) && tb->cs_base == m->cs &&
            tb_page_addr1(tb) == -1 && a != -1 && !memcmp(qemu_map_ram_ptr(NULL, a), aot_code + m->code, m->size);
 }
 
 TranslationBlock *bb_tb_find(CPUState *cpu, vaddr pc, uint64_t cs_base, uint32_t flags, uint32_t cflags);
 
 /* all blocks of unit u, whose first block is at guest address base, live and unchanged; m receives them */
-static bool aot_members(CPUState *cpu, uint32_t u, vaddr base, uint32_t cflags, struct aot_mem *out, bool gen)
+static bool aot_members(CPUState *cpu, uint32_t u, vaddr base, uint32_t flags, uint32_t cflags, struct aot_mem *out, bool gen)
 {
     for (uint32_t k = 0; k < aot_units[u].n; k++) {
         const struct aot_imem *m = &aot_mem[aot_units[u].first + k];
         vaddr pc = base + (int64_t)m->d;
+        uint32_t fl_m = m->flags & AOT_ANY ? m->flags : m->flags | (flags & AOT_ANY);
         void *host;
         /*
          * First of all, quietly: the guest did not go to this address, so it must not get a page fault for it, and both
@@ -197,14 +212,14 @@ static bool aot_members(CPUState *cpu, uint32_t u, vaddr base, uint32_t cflags, 
             bb_aot_stats[3]++;
             return false;
         }
-        TranslationBlock *tb = bb_tb_find(cpu, pc, m->cs, m->flags, cflags);
+        TranslationBlock *tb = bb_tb_find(cpu, pc, m->cs, fl_m, cflags);
         if (!tb && gen) {
             if (memcmp(host, aot_code + m->code, m->size)) {
                 bb_aot_stats[3]++;
                 return false;
             }
             mmap_lock();
-            tb = tb_gen_code(cpu, pc, m->cs, m->flags, cflags);
+            tb = tb_gen_code(cpu, pc, m->cs, fl_m, cflags);
             mmap_unlock();
         }
         if (!tb) {
@@ -288,7 +303,7 @@ int bb_aot_enter(CPUState *cpu, const void *tc_ptr, uint32_t *idx, uint32_t (*en
         struct aot_unit *R = qatomic_read(&aot_tab[u]);
         if (!R || U->gen != gen || R->broken) {
             bb_aot_note(7, u, i - U->first, pc);
-            if (!aot_members(cpu, u, base, tb->cflags, NULL, true)) {
+            if (!aot_members(cpu, u, base, flags, tb->cflags, NULL, true)) {
                 bb_aot_note(2, u, i - U->first, pc);
                 U->fails++;
                 continue;
@@ -307,7 +322,7 @@ int bb_aot_enter(CPUState *cpu, const void *tc_ptr, uint32_t *idx, uint32_t (*en
             if (now && U->gen == gen && !now->broken) {
                 g_free(R);                              /* another vCPU was first */
                 R = now;
-            } else if (aot_members(cpu, u, base, tb->cflags, R->m, false)) {
+            } else if (aot_members(cpu, u, base, flags, tb->cflags, R->m, false)) {
                 for (uint32_t k = 0; k < U->n; k++) {
                     TranslationBlock *t = (TranslationBlock *)(uintptr_t)R->m[k].tb;
                     qatomic_set(&t->bb_aot, (uint32_t)(uintptr_t)&R->broken);
@@ -344,6 +359,9 @@ int bb_aot_enter(CPUState *cpu, const void *tc_ptr, uint32_t *idx, uint32_t (*en
         }
         *nents = 0;                                     /* each entry block has a function of its own */
         *idx = me;
+        if (!qatomic_xchg(&aot_said, 1)) {
+            fprintf(stderr, "Fast mode: this program runs code translated in advance\n");
+        }
         bb_aot_stats[0]++;
         bb_aot_note(0, u, me, pc);
         return f;

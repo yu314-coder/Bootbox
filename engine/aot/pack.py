@@ -41,6 +41,21 @@ def one(u):
     if bad: return None,0,f'unit {u["n"]}: needs {bad}, which the engine does not have'
     if big>100000: return None,0,f'unit {u["n"]}: a function of {big} bytes, WebKit would never optimize it'
     return b,m,''
+AVX=1<<28   # the guest's AVX enable bit: cleared in the index for a block without VEX instructions, which then fits with AVX on or off
+def vex():
+    bs=[x for u in U for x in u['m']]
+    open(W+'/blocks.s','w').write(''.join('b%d: .byte %s\n'%(i,','.join(map(str,bytes.fromhex(x['code'])))) for i,x in enumerate(bs)))
+    subprocess.run([LL+'clang','-target','x86_64-linux-gnu','-c',W+'/blocks.s','-o',W+'/blocks.o'],check=True)
+    has=set(); cur=None; seen=0
+    for l in subprocess.run([LL+'llvm-objdump','-d','--no-show-raw-insn',W+'/blocks.o'],capture_output=True,text=True,check=True).stdout.splitlines():
+        m=re.match(r'[0-9a-f]+ <b(\d+)>:',l)
+        if m: cur=int(m[1]); seen+=1
+        elif re.match(r'\s*[0-9a-f]+:\s+v[a-z]',l): has.add(cur)
+    assert seen==len(bs)
+    for i,x in enumerate(bs):
+        if i not in has: x['flags']&=~AVX
+    return len(has)
+NV=vex()
 with ThreadPoolExecutor(6) as p: R=list(p.map(one,U))
 hd=b'';mm=[];code=b'';mods=b''; base=20+20*len(U)+32*sum(len(u['m']) for u in U)
 for u,(b,m,er) in zip(U,R):
@@ -53,4 +68,4 @@ for u,(b,m,er) in zip(U,R):
     hd+=struct.pack('<IIIII',len(u['m']),u['first'],base+pad+len(mods) if b else 0,len(b or b''),m)
     if b: mods+=b+bytes(-len(b)%16)
 o=struct.pack('<IIIII',0x32544f41,len(U),len(mm),len(code),len(names))+hd+b''.join(mm)+code+names+bytes(pad)+mods
-open(out+'/pack.idx','wb').write(o); print('units',len(U),'usable',sum(1 for b,_,_ in R if b),'blocks',len(mm),'file',len(o),'bytes; code of guest',len(code))
+open(out+'/pack.idx','wb').write(o); print('units',len(U),'usable',sum(1 for b,_,_ in R if b),'blocks',len(mm),'file',len(o),'bytes; code of guest',len(code),'blocks with AVX',NV)

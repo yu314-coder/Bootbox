@@ -93,6 +93,8 @@
       const snap = p && p.snapshot && p.snapshot.size ? p.snapshot : null;
       const marks = opts.pcGuest
         ? [["Start the x86-64 engine", !!bootP.engine], ["Start the PC", false]]
+        : opts.resume
+        ? [["Start the x86-64 engine", !!bootP.engine], ["Load the saved desktop", !!(snap && snap.read >= snap.size)], ["Connect the screen", false]]
         : opts.touchGuest
         ? [["Start the ARM64 engine", !!bootP.engine], ["Load the saved Android state", !!(snap && snap.read >= snap.size)], ["Connect the screen", false]]
         : [["Start the x86-64 engine", !!bootP.engine], ["Boot the Linux kernel", !!bootP.kernel], ["Start the system", !!bootP.system], ["Open the desktop", false]];
@@ -180,6 +182,9 @@
         }
       });
     }
+    // Continue from the started machine saved in the image instead of booting.
+    if (opts.resume && self.Module && self.Module.arguments && self.Module.arguments.indexOf("-incoming") < 0)
+      self.Module.arguments.push("-incoming", "file:/pack/vm.state");
     // RAM control: the toolbar value (opts.ram) overrides the baked "-m" so it's no longer locked.
     if (opts.ram && self.Module && self.Module.arguments) {
       const a = self.Module.arguments, i = a.indexOf("-m");
@@ -235,8 +240,8 @@
       if (a.indexOf("-netdev") < 0) {   // guest has no NIC yet (Alpine, "-nic none") — add one routed to the netstack
         const host = opts.netWs.replace(/^wss?:\/\//, "").replace(/\/.*$/, "");
         // host_mtu: the guest's card moves packets of up to 64 KB, as the netstack does (Iosnet-src): 3-5 times the
-        // speed of 1500. A guest that resumes from a snapshot (Android) keeps the card it was saved with.
-        const mtu = a.indexOf("-incoming") < 0 ? ",host_mtu=65520" : "";
+        // speed of 1500. Android resumes from a snapshot and keeps the card it was saved with (1500); Linux was saved with this one.
+        const mtu = a.indexOf("-incoming") < 0 || opts.directDisplay ? ",host_mtu=65520" : "";
         const netArgs = ["-netdev", "socket,id=vmnic,connect=" + host, "-device", "virtio-net-pci,netdev=vmnic,mac=02:00:00:00:00:01" + mtu];
         const ni = a.indexOf("-nic");
         if (ni >= 0) a.splice(ni, 2, ...netArgs); else a.push(...netArgs);
@@ -388,6 +393,9 @@
       // gives the guest a /share folder the host reads/writes through Module.FS — for Save/Share.
       let info = "t:" + Math.round(Date.now() / 1000) + "\nm:share\n";
       if (opts.netWs) info += "n:02:00:00:00:00:01\n";
+      // Linux continued from a saved state (-incoming): the helper in it switches off the cores that were not asked for
+      // and gives the desktop this window's size
+      if (opts.resume) info += "cpus:" + (opts.resume.cpus | 0) + "\nsize:" + opts.resume.size + "\n";
       // Files made in the guest's home folder are saved on the iPad: start a small watcher first (fileshare.js)
       if (opts.fileAgent && self.BootboxShare) { try { info += self.BootboxShare.linuxBoot(mod.FS); } catch (e) { console.log("[share] " + e); } }
       mod.FS.writeFile("/pack/info", info);

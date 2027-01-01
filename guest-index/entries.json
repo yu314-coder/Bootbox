@@ -1,12 +1,26 @@
 [
  {
   "guest": "linux-desktop",
+  "v": 30,
+  "api": 2,
+  "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v30/qemu-desktop30-rootfs.data.gz",
+  "name": "qemu-desktop30-rootfs-1474205367.data.gz",
+  "size": 491788993,
+  "loadjs": "Bootbox/web/vendor/qemu-desktop/load.js",
+  "resume": {
+   "ram": 1536,
+   "cpus": 8
+  },
+  "notes": "The desktop is there in seconds: it continues a started system instead of booting"
+ },
+ {
+  "guest": "linux-desktop",
   "v": 29,
   "api": 1,
   "url": "https://github.com/yu314-coder/Bootbox/releases/download/linux-desktop-v29/qemu-desktop29-rootfs.data.gz",
   "name": "qemu-desktop29-rootfs-1249599488.data.gz",
   "size": 427290597,
-  "loadjs": "Bootbox/web/vendor/qemu-desktop/load.js",
+  "loadjs": "guest-index/load-desktop-v29.js",
   "notes": "Faster guest kernel: programs start and files open with 30-40% fewer instructions"
  },
  {

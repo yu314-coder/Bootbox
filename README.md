@@ -129,6 +129,11 @@ how the cache is kept small.
 
 1.3 is in TestFlight; the App Store has 1.2.
 
+- **The Linux desktop is there in seconds** (build 33): its image now contains a started desktop, and the app continues
+  from that point instead of booting. Side by side on a busy Mac: 7.5 s from the start to the desktop on screen, against
+  31 s for a boot. The clock, `/share`, the network, the number of cores and the screen size are set when it continues.
+  This needs all processor features, GPU acceleration and 1536 MB of memory, which are the standard settings; with other
+  settings, and on an iPhone, Linux boots as before
 - **CPU-Z's own test loop runs code translated in advance** (Linux Desktop, build 32): the engine can now take compiled
   code from a file in the app instead of translating a block while the program runs. An optimizing compiler has seen
   the whole loop, so the result is much better: side by side on a busy Mac, CPU-Z went from 35.5 to 108.8 on one core

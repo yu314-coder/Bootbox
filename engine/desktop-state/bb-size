@@ -1,0 +1,10 @@
+#!/bin/sh
+# bb-size WxH: gives the desktop the size of the window it is shown in (the engine reports it as the preferred mode)
+n=0
+while [ $n -lt 25 ]; do
+  xrandr > /tmp/.bb-xr; o=$(awk '/ connected/{print $1;exit}' /tmp/.bb-xr)
+  grep -q "^ *$1 " /tmp/.bb-xr && break
+  sleep 0.2; n=$((n+1))
+done
+grep -q "^ *$1 .*\*" /tmp/.bb-xr && exit 0
+xrandr --output "$o" --mode "$1" && xwallpaper --zoom /usr/share/bootbox-wallpaper.png

@@ -16,9 +16,9 @@
   // longer listed.) No one-tap Windows: Windows 98 SE / 2000 are Microsoft software (App Review 5.2.1),
   // removed again in build 13 at the user's direction (Nov 9 2026). Your own images still boot (imports).
   const SYSTEMS = [
-    { id: "x64pwd", name: "Linux (Desktop)", sub: "64-bit Linux desktop · windows, taskbar, terminal, file manager, web browser", icon: "🖥️", svg: "desktop", tag: "DESKTOP", dlMB: 427,
+    { id: "x64pwd", name: "Linux (Desktop)", sub: "64-bit Linux desktop · windows, taskbar, terminal, file manager, web browser", icon: "🖥️", svg: "desktop", tag: "DESKTOP", dlMB: 492,
       guest: "x64pwd", ram: 1536,
-      note: "A full-screen 64-bit (x86_64) Linux desktop: windows (Openbox) + taskbar/clock (tint2), a terminal, a file manager, a web browser (WebKit) and Python 3.12 with pip. Tap Apps (bottom-left) or right-click the desktop for programs; the Benchmarks icon runs CPU-Z, 7-Zip and more. The screen is shown straight from the emulator's memory (no VNC) in full colour, shaped like this screen. Downloaded once (~430 MB), then the guest disk is read straight from this device's storage as needed." },
+      note: "A full-screen 64-bit (x86_64) Linux desktop: windows (Openbox) + taskbar/clock (tint2), a terminal, a file manager, a web browser (WebKit) and Python 3.12 with pip. Tap Apps (bottom-left) or right-click the desktop for programs; the Benchmarks icon runs CPU-Z, 7-Zip and more. The screen is shown straight from the emulator's memory (no VNC) in full colour, shaped like this screen. Downloaded once (~490 MB), then the guest disk is read straight from this device's storage as needed." },
     { id: "x64pw", name: "Linux (Terminal)", sub: "64-bit Linux console · Python 3.12 + pip · Wine for .exe · internet", icon: "🐍", svg: "terminal", tag: "TERMINAL", dlMB: 294,
       guest: "x64pw", ram: 1536,
       note: "64-bit (x86_64) Alpine Linux in a terminal — cores 1–8 in UEFI Setup. Python 3.12 + pip, Wine (32 & 64-bit .exe) and real internet. The panel beside the terminal (below it on an upright iPhone) has quick buttons and shows graphical output when you start an X app or a Wine .exe. Downloaded once (~294 MB), then the guest disk is read straight from this device's storage as needed." },
@@ -760,7 +760,7 @@
     }
     function isaField() {
       return { t: "select", label: "Instruction Set", sub: "Linux (Desktop & Terminal)", key: "isaChoice", opts: ["all", "std", "custom"], render: v => ({ all: "All", std: "Standard", custom: "Custom" })[v],
-            help: "All (default): every instruction this emulator supports, at once — SSE4.1/4.2, POPCNT, AVX, AVX2, FMA, F16C, BMI1/2, LZCNT, MOVBE, AES-NI, PCLMULQDQ, SHA-NI, ADX, RDSEED — so one session runs programs built for any of them. Standard: only base x86-64 (SSE3). Custom: pick each one below. Speed: All runs as fast as Standard (CPU-Z, single and multi-core). AVX is emulated as two 128-bit halves, so a program's AVX code runs about as fast as its SSE code here, not faster. Custom is for testing how a program behaves without some of them. Applies on the next boot; Android keeps its own CPU (snapshot)." };
+            help: "All (default): every instruction this emulator supports, at once — SSE4.1/4.2, POPCNT, AVX, AVX2, FMA, F16C, BMI1/2, LZCNT, MOVBE, AES-NI, PCLMULQDQ, SHA-NI, ADX, RDSEED — so one session runs programs built for any of them. Standard: only base x86-64 (SSE3). Custom: pick each one below. Speed: All runs as fast as Standard (CPU-Z, single and multi-core). AVX is emulated as two 128-bit halves, so a program's AVX code runs about as fast as its SSE code here, not faster. Custom is for testing how a program behaves without some of them. With All, Linux (Desktop) continues from a desktop that is already started and is there in seconds; with Standard or Custom it boots. Applies on the next boot; Android keeps its own CPU (snapshot)." };
     }
     function ramField() {
       return { t: "stepper", label: "Guest RAM", sub: "minimum for every system", key: "ram", min: 256, max: 3584, step: 256, render: v => v <= 256 ? "Auto" : v + " MB",
