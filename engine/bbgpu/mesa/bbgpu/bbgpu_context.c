@@ -215,7 +215,9 @@ static void set_vertex_buffers(struct pipe_context *c, unsigned n, unsigned unbi
          else pipe_vertex_buffer_reference(&ctx->vb[i], &vb[i]);
       }
    }
-   ctx->num_vb = MIN2(n, 16u);
+   /* buffers past the ones a call names stay bound: dropping them left web pages without their text and pictures */
+   ctx->num_vb = 16;
+   while (ctx->num_vb && !ctx->vb[ctx->num_vb - 1].buffer.resource) ctx->num_vb--;
    ctx->dirty |= BBGPU_DIRTY_VERTEX;
 }
 
@@ -591,6 +593,16 @@ static void emit_state(struct bbgpu_context *ctx)
 }
 
 /* ---------------- draw / clear / flush ---------------- */
+/* Two contexts in one program (an app's own 3D view next to a toolkit's drawing thread, a browser's WebGL) share the
+ * host's one state per program: whoever draws next sends all of its state, and the commands of one draw stay together. */
+static struct bbgpu_context *drew_last;
+static void my_turn(struct bbgpu_context *ctx)
+{
+   bbgpu_dev_lock(ctx->dev);
+   if (drew_last != ctx) ctx->dirty = BBGPU_DIRTY_ALL;
+   drew_last = ctx;
+}
+
 static void draw_vbo(struct pipe_context *c, const struct pipe_draw_info *info, unsigned drawid_offset,
                      const struct pipe_draw_indirect_info *indirect, const struct pipe_draw_start_count_bias *draws,
                      unsigned num_draws)
@@ -598,9 +610,12 @@ static void draw_vbo(struct pipe_context *c, const struct pipe_draw_info *info, 
    struct bbgpu_context *ctx = bbgpu_context(c);
    if (indirect || !ctx->vs || !ctx->fs)
       return;
+   my_turn(ctx);
    emit_state(ctx);
-   if (!ctx->cur_program)
+   if (!ctx->cur_program) {
+      bbgpu_dev_unlock(ctx->dev);
       return;
+   }
    for (unsigned k = 0; k < num_draws; k++) {
       unsigned start = draws[k].start, count = draws[k].count;
       if (!count)
@@ -626,12 +641,14 @@ static void draw_vbo(struct pipe_context *c, const struct pipe_draw_info *info, 
                 (uint32_t)(info->index_size ? draws[k].index_bias : 0), info->index_size != 0);
       ctx->draws++;
    }
+   bbgpu_dev_unlock(ctx->dev);
 }
 
 static void clear(struct pipe_context *c, unsigned buffers, const struct pipe_scissor_state *ss,
                   const union pipe_color_union *color, double depth, unsigned stencil)
 {
    struct bbgpu_context *ctx = bbgpu_context(c);
+   my_turn(ctx);
    emit_state(ctx);
    unsigned bits = (buffers & PIPE_CLEAR_COLOR ? GL_COLOR_BUFFER_BIT : 0) | (buffers & PIPE_CLEAR_DEPTH ? GL_DEPTH_BUFFER_BIT : 0) |
                    (buffers & PIPE_CLEAR_STENCIL ? GL_STENCIL_BUFFER_BIT : 0);
@@ -645,6 +662,7 @@ static void clear(struct pipe_context *c, unsigned buffers, const struct pipe_sc
    BBGPU_CMD(ctx->dev, BBGPU_OP_CLEAR, bits, bbgpu_f2u(color->f[0]), bbgpu_f2u(color->f[1]), bbgpu_f2u(color->f[2]),
              bbgpu_f2u(color->f[3]), bbgpu_f2u((float)depth), stencil);
    ctx->dirty |= BBGPU_DIRTY_BLEND | BBGPU_DIRTY_DSA | BBGPU_DIRTY_SCISSOR;
+   bbgpu_dev_unlock(ctx->dev);
 }
 
 static void flush(struct pipe_context *c, struct pipe_fence_handle **fence, unsigned flags)
