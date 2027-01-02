@@ -7,6 +7,7 @@ struct BootboxMacApp: App {
     @StateObject private var machine = Machine()
     @StateObject private var installer = Installer()
     @StateObject private var machines = Machines()
+    private var android: Bool { machine.vm != nil && machine.guest == .android }
     var body: some Scene {
         Window("Bootbox", id: "main") {
             ContentView(machine: machine, installer: installer, machines: machines)
@@ -19,6 +20,12 @@ struct BootboxMacApp: App {
                 Button("Power Off") { machine.powerOff() }.disabled(machine.vm == nil)
                 Divider()
                 Button("Show Shared Folder") { NSWorkspace.shared.open(machine.shared) }
+            }
+            CommandGroup(before: .toolbar) {
+                Button("Zoom In") { machine.control.zoom = min(machine.control.zoom * 1.5, AndroidZoom.most) }.keyboardShortcut("+").disabled(!android)
+                Button("Zoom Out") { machine.control.zoom = max(machine.control.zoom / 1.5, 1) }.keyboardShortcut("-").disabled(!android)
+                Button("Fit to Window") { machine.control.zoom = 1 }.keyboardShortcut("0").disabled(!android)
+                Divider()
             }
             CommandGroup(replacing: .help) {
                 Link("Sources and Licences of the Systems", destination: Catalog.shared.source)
@@ -128,39 +135,11 @@ final class ScreenView: VZVirtualMachineView {
     override func prepareForDragOperation(_ i: NSDraggingInfo) -> Bool { onDrop != nil }
     override func performDragOperation(_ i: NSDraggingInfo) -> Bool { onDrop?(files(i)) ?? false }
 
-    // Android knows fingers, not wheels: scrolling becomes a finger that follows it and lifts at the end.
     var scrollsByTouch = false
-    private var finger: NSPoint?, start = NSPoint.zero, pending = NSSize.zero, lift: Timer?
-
-    override func scrollWheel(with e: NSEvent) {
-        guard scrollsByTouch else { return super.scrollWheel(with: e) }
-        guard e.momentumPhase.isEmpty else { return }             // Android has its own momentum
-        let unit = e.hasPreciseScrollingDeltas ? 1.0 : 30.0
-        pending.width += e.scrollingDeltaX * unit; pending.height -= e.scrollingDeltaY * unit
-        if finger == nil, abs(pending.width) + abs(pending.height) >= 4 {
-            start = window.map { $0.convertPoint(fromScreen: NSEvent.mouseLocation) } ?? .zero
-            if e.window === window { start = e.locationInWindow }
-            if !bounds.contains(convert(start, from: nil)) { start = convert(NSPoint(x: bounds.midX, y: bounds.midY), to: nil) }
-            finger = start; touch(.leftMouseDown, start)
-        }
-        if var f = finger {
-            f.x += pending.width; f.y += pending.height; pending = .zero
-            if !bounds.insetBy(dx: 2, dy: 2).contains(convert(f, from: nil)) {   // at the edge: put the finger down again
-                touch(.leftMouseUp, finger!); f = start; touch(.leftMouseDown, f)
-            } else { touch(.leftMouseDragged, f) }
-            finger = f
-        }
-        lift?.invalidate(); lift = nil
-        if e.phase.contains(.ended) || e.phase.contains(.cancelled) { liftFinger() }
-        else { lift = Timer.scheduledTimer(withTimeInterval: e.phase.isEmpty ? 0.12 : 1, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.liftFinger() } } }
-    }
-
-    private func liftFinger() {
-        pending = .zero
-        guard var f = finger else { return }
-        if abs(f.x - start.x) + abs(f.y - start.y) < 20 { f.y += f.y < start.y ? -20 : 20; touch(.leftMouseDragged, f) }   // never a tap
-        touch(.leftMouseUp, f); finger = nil
-    }
+    lazy var finger = ScrollFinger(self) { [weak self] in self?.touch($0, $1) }
+    var onMagnify: ((NSEvent) -> Void)?
+    override func scrollWheel(with e: NSEvent) { if scrollsByTouch { finger.scroll(e) } else { super.scrollWheel(with: e) } }
+    override func magnify(with e: NSEvent) { if let onMagnify { onMagnify(e) } else { super.magnify(with: e) } }
 
     private func touch(_ t: NSEvent.EventType, _ p: NSPoint) {
         guard let w = window, let e = NSEvent.mouseEvent(with: t, location: p, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: w.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: t == .leftMouseUp ? 0 : 1) else { return }
@@ -168,25 +147,18 @@ final class ScreenView: VZVirtualMachineView {
     }
 }
 
+/// The screen of a Linux system: as large as the window.
 struct MachineView: NSViewRepresentable {
     let vm: VZVirtualMachine
-    var onDrop: (([URL]) -> Bool)?
-    let resizes: Bool   // Android keeps the size it started with; the picture is scaled
-    var turn = 0
     func makeNSView(context: Context) -> ScreenView {
         let v = ScreenView()
         let g = GpuView(frame: v.bounds); g.autoresizingMask = [.width, .height]; v.addSubview(g)
-        v.onDrop = onDrop
         v.capturesSystemKeys = false
-        v.scrollsByTouch = !resizes
-        v.automaticallyReconfiguresDisplay = resizes
+        v.automaticallyReconfiguresDisplay = true
         v.machine = vm
         return v
     }
-    func updateNSView(_ v: ScreenView, context: Context) {
-        v.machine = vm
-        v.subviews.compactMap { $0 as? GpuView }.forEach { if $0.turn != Int32(turn) { $0.turn = Int32(turn) } }
-    }
+    func updateNSView(_ v: ScreenView, context: Context) { v.machine = vm }
 }
 
 /// Gives the window Android's proportions, so that the screen fills it: when Android starts or turns, and again each time
@@ -230,18 +202,12 @@ struct AndroidScreen: View {
     @ObservedObject var machine: Machine
     @ObservedObject var control: AndroidControl
     let vm: VZVirtualMachine
-    @State private var zoom = false
     @State private var message = ""
     static let bar: CGFloat = 52
     var body: some View {
         let shape = machine.androidShape
         HStack(spacing: 0) {
-            GeometryReader { g in
-                ScrollView(zoom ? [.horizontal, .vertical] : []) {
-                    MachineView(vm: vm, onDrop: { machine.dropped($0) }, resizes: false, turn: control.rotation)
-                        .frame(width: g.size.width * (zoom ? 2 : 1), height: g.size.height * (zoom ? 2 : 1))
-                }
-            }
+            AndroidMachineView(vm: vm, onDrop: { machine.dropped($0) }, shape: shape, turn: control.rotation, zoom: $control.zoom)
             .background(.black)
             .overlay { if !control.ready { AndroidStarting(since: machine.started) } }
             .overlay(alignment: .bottom) {
@@ -250,7 +216,7 @@ struct AndroidScreen: View {
                         .shadow(radius: 8, y: 2).padding(.bottom, 64).padding(.horizontal, 24).allowsHitTesting(false).transition(.opacity)
                 }
             }
-            AndroidToolbar(machine: machine, control: control, zoom: $zoom).frame(width: Self.bar)
+            AndroidToolbar(machine: machine, control: control).frame(width: Self.bar)
         }
         .background(WindowFit(shape: shape, extra: Self.bar))
         .animation(.easeOut(duration: 0.2), value: message)

@@ -8,6 +8,7 @@ final class AndroidControl: ObservableObject {
     @Published private(set) var ready = false      // Android has finished starting
     @Published private(set) var rotation = 0
     @Published var status = ""
+    @Published var zoom: CGFloat = 1               // how much larger than the window the screen is shown
 
     private var toGuest = Pipe(), fromGuest = Pipe()
     private var buffer = Data()
@@ -15,7 +16,7 @@ final class AndroidControl: ObservableObject {
 
     /// A fresh pair of pipes for a machine about to start.
     func attachment() -> VZFileHandleSerialPortAttachment {
-        toGuest = Pipe(); fromGuest = Pipe(); buffer = Data(); waiting = []; ready = false; rotation = 0; status = ""
+        toGuest = Pipe(); fromGuest = Pipe(); buffer = Data(); waiting = []; ready = false; rotation = 0; status = ""; zoom = 1
         fromGuest.fileHandleForReading.readabilityHandler = { [weak self] h in
             let d = h.availableData
             if d.isEmpty { h.readabilityHandler = nil; return }
@@ -164,6 +165,7 @@ extension Machine {
                     let n = a.split(separator: " ").compactMap { Double($0) }
                     if let w = NSApp.windows.first(where: { $0.contentView != nil && $0.isVisible }) { w.setContentSize(NSSize(width: n[0], height: n[1])); NotificationCenter.default.post(name: NSWindow.didEndLiveResizeNotification, object: w) }
                 case "full": NSApp.windows.first { $0.isVisible }?.toggleFullScreen(nil); try? await Task.sleep(for: .seconds(2))
+                case "zoom": control.zoom = Double(a) ?? 1
                 case "key": control.key(Int(a) ?? 3)
                 case "shot": control.screenshot(shared: shared) { say("SHOT \($0?.lastPathComponent ?? "none")") }
                 case "install": control.install(URL(fileURLWithPath: a), shared: shared)

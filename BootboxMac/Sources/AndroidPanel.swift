@@ -5,7 +5,6 @@ import UniformTypeIdentifiers
 struct AndroidToolbar: View {
     @ObservedObject var machine: Machine
     @ObservedObject var control: AndroidControl
-    @Binding var zoom: Bool
     @State private var more = false
     @Environment(\.openWindow) private var openWindow
 
@@ -21,7 +20,7 @@ struct AndroidToolbar: View {
                 button("camera.fill", "Screenshot, saved in the shared folder") {
                     control.screenshot(shared: machine.shared) { if let u = $0 { NSWorkspace.shared.activateFileViewerSelecting([u]) } }
                 }
-                button(zoom ? "minus.magnifyingglass" : "plus.magnifyingglass", zoom ? "Fit to window" : "Zoom in", on: zoom) { zoom.toggle() }
+                button(control.zoom > 1 ? "minus.magnifyingglass" : "plus.magnifyingglass", control.zoom > 1 ? "Fit to window" : "Zoom in (or pinch on the trackpad)", on: control.zoom > 1) { control.zoom = control.zoom > 1 ? 1 : 2 }
                 line
                 button("arrowtriangle.backward.fill", "Back") { control.key(4) }
                 button("circle.fill", "Home") { control.key(3) }

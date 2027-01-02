@@ -37,7 +37,7 @@ struct ContentView: View {
     var body: some View {
         GeometryReader { g in
             if let vm = machine.vm {
-                if machine.guest == .android { AndroidScreen(machine: machine, control: machine.control, vm: vm) } else { MachineView(vm: vm, resizes: true) }
+                if machine.guest == .android { AndroidScreen(machine: machine, control: machine.control, vm: vm) } else { MachineView(vm: vm) }
             } else {
                 HStack(spacing: 0) {
                     sidebar.frame(width: 290).background(.white.opacity(0.035))
@@ -296,6 +296,13 @@ private struct SystemPage: View {
 
 /// A machine of the user's: state, settings, storage.
 private struct OwnPage: View {
+    /// Makes the folder with Rosetta visible in a Linux machine and has its kernel start x86-64 programs with it.
+    private static let rosetta = #"""
+        sudo mkdir -p /media/rosetta
+        sudo mount -t virtiofs rosetta /media/rosetta
+        echo ':rosetta:M::\x7fELF\x02\x01\x01\x00\x00\x00\x00\x00\x00\x00\x00\x00\x02\x00\x3e\x00:\xff\xff\xff\xff\xff\xfe\xfe\x00\xff\xff\xff\xff\xff\xff\xff\xff\xfe\xff\xff\xff:/media/rosetta/rosetta:CF' | sudo tee /proc/sys/fs/binfmt_misc/register
+
+        """#
     @ObservedObject var machines: Machines
     @ObservedObject var runner: Runner
     let m: OwnMachine
@@ -349,7 +356,10 @@ private struct OwnPage: View {
                     Toggle("Sound", isOn: setting(\.sound))
                     Toggle(isOn: setting(\.shared)) { Text("Shared folder"); Text("In the machine: sudo mount -t virtiofs shared /mnt").textSelection(.enabled) }
                     Toggle(isOn: setting(\.clipboard)) { Text("Shared clipboard"); Text("With the package spice-vdagent in the machine") }
-                    Toggle(isOn: setting(\.rosetta)) { Text("Rosetta for x86-64 programs"); Text("In the machine: sudo mount -t virtiofs rosetta /media/rosetta") }.disabled(VZLinuxRosettaDirectoryShare.availability != .installed)
+                    Toggle(isOn: setting(\.rosetta)) {
+                        Text("Rosetta for x86-64 programs")
+                        HStack { Text("In the machine, once after each start:"); Button("Copy the Commands") { NSPasteboard.general.clearContents(); NSPasteboard.general.setString(Self.rosetta, forType: .string) }.controlSize(.small) }
+                    }.disabled(VZLinuxRosettaDirectoryShare.availability != .installed)
                     Toggle(isOn: setting(\.retina)) { Text("Full Retina resolution"); Text("Sharper, but small until the display is set to 200 % in the machine") }
                 } header: { Text("Devices") } footer: { if !off { Text("Changes count from the next start.").foregroundStyle(.secondary) } }
                 Snapshots(machines: machines, folder: machines.folder(m.id), files: machines.snapshotFiles(m), own: m.id, off: off)

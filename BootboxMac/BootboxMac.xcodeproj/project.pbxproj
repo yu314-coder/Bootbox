@@ -7,6 +7,7 @@
 	objects = {
 
 /* Begin PBXBuildFile section */
+		07F18296AB7FECD5084524EF /* AndroidView.swift in Sources */ = {isa = PBXBuildFile; fileRef = D8061ABA2B759180B6712484 /* AndroidView.swift */; };
 		242A0298710063FC519D8926 /* AndroidControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C86C77B7299517BA820A010 /* AndroidControl.swift */; };
 		384C234714644A315B373679 /* Terminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F0047F3B4383F32640B973 /* Terminal.swift */; };
 		42683AE0D94E71F57250DA80 /* Machine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5BBF8A6FF5C511A1AB3A37 /* Machine.swift */; };
@@ -42,6 +43,7 @@
 		B76C5C744C84BB8C0A8AFF27 /* Manager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Manager.swift; sourceTree = "<group>"; };
 		C7C41236DA1370C58909965F /* render.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = render.c; sourceTree = "<group>"; };
 		D1F0047F3B4383F32640B973 /* Terminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Terminal.swift; sourceTree = "<group>"; };
+		D8061ABA2B759180B6712484 /* AndroidView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AndroidView.swift; sourceTree = "<group>"; };
 		E42491782D590366453DA048 /* xterm.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = xterm.css; sourceTree = "<group>"; };
 		E703C35984A3FB6B890AE7D1 /* Gpu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gpu.swift; sourceTree = "<group>"; };
 		E751A3475F281A60EFFE8216 /* BootboxMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootboxMacApp.swift; sourceTree = "<group>"; };
@@ -113,6 +115,7 @@
 			children = (
 				6C86C77B7299517BA820A010 /* AndroidControl.swift */,
 				EF81BE051B326A81B9D53CAF /* AndroidPanel.swift */,
+				D8061ABA2B759180B6712484 /* AndroidView.swift */,
 				E751A3475F281A60EFFE8216 /* BootboxMacApp.swift */,
 				963F378B5F67B709C31B6CD9 /* DiscImage.swift */,
 				E703C35984A3FB6B890AE7D1 /* Gpu.swift */,
@@ -211,6 +214,7 @@
 			files = (
 				242A0298710063FC519D8926 /* AndroidControl.swift in Sources */,
 				49EFD919844E09F306DB4AF9 /* AndroidPanel.swift in Sources */,
+				07F18296AB7FECD5084524EF /* AndroidView.swift in Sources */,
 				9156D50ABA8CB0E2358088ED /* BootboxMacApp.swift in Sources */,
 				4B49D562BC4935E31F9DF86A /* DiscImage.swift in Sources */,
 				6E260EBDFAC28FA095DC3584 /* Gpu.swift in Sources */,
@@ -236,7 +240,7 @@
 				CODE_SIGN_ENTITLEMENTS = BootboxMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
@@ -324,7 +328,7 @@
 				CODE_SIGN_ENTITLEMENTS = BootboxMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (

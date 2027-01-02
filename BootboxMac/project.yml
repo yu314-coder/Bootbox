@@ -16,7 +16,7 @@ targets:
         PRODUCT_BUNDLE_IDENTIFIER: euleryu.bootbox
         PRODUCT_NAME: Bootbox
         MARKETING_VERSION: "1.0"
-        CURRENT_PROJECT_VERSION: "3"
+        CURRENT_PROJECT_VERSION: "4"
         SWIFT_VERSION: "5.0"
         ARCHS: arm64
         ENABLE_HARDENED_RUNTIME: YES
