@@ -67,7 +67,10 @@ case "$c" in
   list) [ "$1" = all ] && pm list packages | sed 's/^package://' | sort || { l=$(pm list packages -3 | sed 's/^package://' | sort); echo "${l:-No apps installed yet.}"; } ;;
   open) [ -n "$1" ] || { usage; exit 1; }; p=$(find_app "$1") || exit 1
     monkey -p "$p" -c android.intent.category.LAUNCHER 1 >/dev/null 2>&1 || fail "$p has nothing to open." ;;
-  remove|uninstall) [ -n "$1" ] || { usage; exit 1; }; p=$(find_app "$1") || exit 1; echo "Removing $p"; pm uninstall "$p" >/dev/null 2>&1 && echo "Done." || fail "$p belongs to the system and stays." ;;
+  remove|uninstall) [ -n "$1" ] || { usage; exit 1; }; p=$(find_app "$1") || exit 1
+    # an app of the system itself stays: Android restarts when such a removal is tried
+    pm path "$p" | grep -q ':/data/app/' || fail "$p belongs to the system and stays."
+    echo "Removing $p"; pm uninstall "$p" >/dev/null 2>&1 && echo "Done." || fail "$p could not be removed." ;;
   welcome) printf '\033[1mAndroid %s\033[0m, root shell. \033[36mapp\033[0m installs and removes apps: \033[36mapp install\033[0m FILE or ADDRESS, \033[36mapp help\033[0m.\n' "$(getprop ro.build.version.release)" ;;
   *) usage ;;
 esac

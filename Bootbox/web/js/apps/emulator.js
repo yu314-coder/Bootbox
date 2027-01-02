@@ -1039,27 +1039,44 @@
   // Android compiles its apps ten minutes after boot (jobs 801 and 800), and the saved state is about that
   // old, so the compile began a minute into every start; and the image's own clock helper, which looks for a
   // new time every five seconds and has nothing left to do once the time and the route are set here.
+  // The image has the KeyChain service switched off, and Android restarts itself when an app is removed without it:
+  // it is switched on again.
   // First of all it renews Android's random numbers: every start continues the same saved state, and the kernel
   // would go on from it for up to five minutes. Fresh bytes from this device go into /dev/urandom, and RESEED, a
   // 173-byte ARM64 program, asks the kernel to use them now (ioctl RNDRESEEDCRNG).
   const RESEED = "f0VMRgIBAQAAAAAAAAAAAAIAtwABAAAAeAABAAAAAABAAAAAAAAAAAAAAAAAAAAAAAAAAEAAOAABAAAAAAAAAAEAAAAFAAAAAAAAAAAAAAAAAAEAAAAAAAAAAQAAAAAArQAAAAAAAACtAAAAAAAAAAAQAAAAAAAAYAyAkiEBABBCAIDSCAeA0gEAANThQIrSqAOA0gEAANSoC4DSAQAA1C9kZXYvdXJhbmRvbQA=";
+  // The app command for the shell (app install FILE or ADDRESS, app list, app remove ...): a script and its small
+  // downloader, written into Android's system folder, which is fresh at every start. Text for that command, or "".
+  async function androidAppCommand() {
+    const b64 = async (f) => {
+      const r = await fetch("vendor/qemu/" + f); if (!r.ok) throw new Error(f + ": " + r.status);
+      return btoa(Array.from(new Uint8Array(await r.arrayBuffer()), (c) => String.fromCharCode(c)).join(""));
+    };
+    try {
+      const [sh, dex] = await Promise.all([b64("android-app.sh"), b64("android-fetch.dex")]);
+      return "echo " + dex + " | base64 -d >/system/framework/bootbox-fetch.dex; echo " + sh + " | base64 -d >/system/bin/app; " +
+        "chmod 644 /system/framework/bootbox-fetch.dex; chmod 755 /system/bin/app && echo bbapp-ok; ";
+    } catch (e) { console.log("[dev] app command: " + ((e && e.message) || e)); return ""; }
+  }
   function androidDeveloperOptions() {
     const seed = Array.from(crypto.getRandomValues(new Uint8Array(32)), (b) => b.toString(16).padStart(2, "0")).join("");
-    let tries = 0, done = false;
+    let tries = 0, done = false, appCommand = null;
     const attempt = async () => {
       if (done || ++tries > 20) return;
       try { await loadScriptOnce("vendor/qemu/adbshell.js"); } catch (e) { console.log("[dev] " + e); return; }
       if (!window.BootboxAdb) { setTimeout(attempt, 3000); return; }
+      if (appCommand === null) appCommand = await androidAppCommand();
       let out = "", s = null, ended = false, connected = false, timeSent = false;
       const dec = new TextDecoder();
       // one retry per attempt, whichever way it ends (closed, refused, or no answer at all: a connection
       // opened while Android is still resuming from its snapshot is never answered)
       const again = () => { if (ended) return; ended = true; try { s && s.close(); } catch (e) {} if (!done) setTimeout(attempt, connected ? 5000 : 500); };
       const command = "cd /data/local/tmp; echo " + seed + " >/dev/urandom; echo " + RESEED + " | base64 -d >.rs; chmod 700 .rs; ./.rs && echo bbseed-ok; rm .rs; " +
-        "ip route add default via 192.168.127.1 dev eth0 2>/dev/null; echo bbclock; read T && date @$T >/dev/null && echo bbtime-ok; " +
+        appCommand + "ip route add default via 192.168.127.1 dev eth0 2>/dev/null; echo bbclock; read T && date @$T >/dev/null && echo bbtime-ok; " +
         "for j in 801 800; do cmd jobscheduler cancel android $j; done >/dev/null 2>&1; stop bootbox-clock; " +
+        "pm enable com.android.keychain >/dev/null 2>&1; " +
         "settings put global development_settings_enabled 1 && echo bbdev-ok";
-      const say = { "bbseed-ok": "random numbers renewed", "bbtime-ok": "clock and network route set", "bbdev-ok": "developer options enabled" };
+      const say = { "bbseed-ok": "random numbers renewed", "bbapp-ok": "app command in place", "bbtime-ok": "clock and network route set", "bbdev-ok": "developer options enabled" };
       s = window.BootboxAdb.open(NET_BASE + "/adb", { command,
         onStatus: (t) => { if (/^connected/.test(t)) { connected = true; console.log("[dev] Android answers (try " + tries + ")"); } },
         onData: (u8) => {
@@ -1109,7 +1126,7 @@
       dim("[Android shell over adb - root in the Android guest. 'exit' closes it; Enter reconnects.]");
       sess = window.BootboxAdb.open(NET_BASE + "/adb", {
         cols: term.cols, rows: term.rows,
-        onStatus: (t) => dim("[" + t + "]"),
+        onStatus: (t) => { dim("[" + t + "]"); if (/^connected/.test(t)) { try { term.write("\x1b[36mapp install\x1b[0m FILE or ADDRESS installs an app, \x1b[36mapp help\x1b[0m shows more.\r\n"); } catch (e) {} } },
         onData: (u8) => { try { term.write(u8); } catch (e) {} },
         onExit: () => { sess = null; dim("\r\n[shell closed - press Enter to open a new one]"); },
       });
