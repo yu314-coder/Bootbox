@@ -1,6 +1,6 @@
 {
  "base": "https://github.com/yu314-coder/Bootbox/releases/download/mac-systems-v2/",
- "source": "https://github.com/yu314-coder/Bootbox/releases/tag/mac-systems-v2",
+ "source": "https://github.com/yu314-coder/Bootbox/releases/tag/mac-systems-v3",
  "systems": {
   "linux-arm64": {
    "version": 2,
@@ -61,8 +61,8 @@
    ]
   },
   "android-arm64": {
-   "version": 2,
-   "onDisk": 545862193,
+   "version": 3,
+   "onDisk": 545955819,
    "disk": "userdata.img",
    "capacity": 60129542144,
    "files": [
@@ -76,9 +76,11 @@
     {
      "name": "initrd",
      "asset": "android-arm64-initrd",
-     "sha256": "abf07b7f60fa774882202d9d05423387b013670987629cda5c39aebb08721a24",
-     "size": 1855537,
-     "gzip": false
+     "sha256": "fdf0be11ec8e25b4f87eb59799779c981be5d2ae61482216ad68929f7cd2719e",
+     "size": 1949163,
+     "gzip": false,
+     "since": 3,
+     "base": "https://github.com/yu314-coder/Bootbox/releases/download/mac-systems-v3/"
     },
     {
      "name": "rootfs.img",

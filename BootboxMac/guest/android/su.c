@@ -24,8 +24,10 @@
 #include <sys/wait.h>
 #include <termios.h>
 #include <unistd.h>
+#include <linux/vm_sockets.h>
 
 #define MAX_DATA (1 << 20)
+#define LINE_PORT 7003                                      /* where the Mac app's terminal windows call */
 static const char NAME[] = "\0bootbox-su";                  /* abstract: apps reach it from any mount namespace */
 
 struct request { uint32_t uid, argc, envc, size, tty; };    /* then size bytes: directory, arguments, environment */
@@ -122,10 +124,28 @@ static void serve(int s) {
     _exit(0);
 }
 
+/* A terminal without a terminal: "su --line" takes frames on its input - a kind (0 text, 1 size), a length of two bytes, and
+ * that many bytes - and writes what the shell writes. The Terminal app runs it, and each window of the Mac app's gets one. */
+static void mac_lines(const char *self) {
+    struct sockaddr_vm a = {.svm_family = AF_VSOCK, .svm_cid = VMADDR_CID_ANY, .svm_port = LINE_PORT}, p; socklen_t n;
+    int l = socket(AF_VSOCK, SOCK_STREAM | SOCK_CLOEXEC, 0);
+    if (l < 0 || bind(l, (struct sockaddr *)&a, sizeof a) || listen(l, 8)) _exit(0);      /* no such device: no windows */
+    for (;;) {
+        n = sizeof p; int s = accept4(l, (struct sockaddr *)&p, &n, SOCK_CLOEXEC);
+        if (s < 0) { if (errno != EINTR) usleep(100000); continue; }
+        if (p.svm_cid == VMADDR_CID_HOST && fork() == 0) {
+            dup2(s, 0); dup2(s, 1); dup2(s, 2);
+            execl(self, "su", "--line", (char *)NULL); _exit(1);
+        }
+        close(s);
+    }
+}
+
 static int daemon_main(void) {
     struct sockaddr_un a; int len = address(&a), l = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
     if (geteuid() || bind(l, (struct sockaddr *)&a, (socklen_t)len) || listen(l, 32)) { perror("su: daemon"); return 1; }
     signal(SIGCHLD, SIG_IGN); signal(SIGPIPE, SIG_IGN); umask(022);
+    if (fork() == 0) { close(l); mac_lines("/proc/self/exe"); }
     for (;;) {
         int s = accept4(l, NULL, NULL, SOCK_CLOEXEC);
         if (s < 0) { if (errno != EINTR) usleep(100000); continue; }
@@ -158,6 +178,26 @@ static int terminal(int s) {
     return 0;
 }
 
+static int framed(int s) {
+    int master;
+    if (get_fds(s, &master, 1)) return 1;
+    struct pollfd f[2] = {{0, POLLIN, 0}, {master, POLLIN, 0}};
+    unsigned char b[65536], h[3]; ssize_t n;
+    while (poll(f, 2, -1) >= 0 || errno == EINTR) {
+        if (f[1].revents) { n = read(master, b, 16384); if (n <= 0 || all(1, b, (size_t)n, 1)) break; }
+        if (f[0].revents) {
+            size_t l;
+            if (all(0, h, 3, 0) || (l = h[1] | (size_t)h[2] << 8, all(0, b, l, 0))) break;
+            if (h[0] == 0) { if (all(master, b, l, 1)) break; }
+            else if (h[0] == 1 && l == 4) {
+                struct winsize w = {.ws_col = (unsigned short)(b[0] | b[1] << 8), .ws_row = (unsigned short)(b[2] | b[3] << 8)};
+                ioctl(master, TIOCSWINSZ, &w);
+            }
+        }
+    }
+    return 0;
+}
+
 static int user(const char *n, uint32_t *uid) {
     static const struct { const char *name; uint32_t uid; } known[] = {{"root", 0}, {"shell", 2000}, {"system", 1000}};
     for (int i = 0; i < 3; i++) if (!strcmp(n, known[i].name)) { *uid = known[i].uid; return 0; }
@@ -172,11 +212,15 @@ static void add(char *d, size_t *n, const char *s) {
     memcpy(d + *n, s, l); *n += l;
 }
 
-int main(int argc, char **argv, char **environ_) {
-    const char *shell = "/system/bin/sh"; char *command = NULL, **run = NULL; int runs = 0, login = 0, named = 0; uint32_t uid = 0;
+int main(int argc, char **argv) {
+    const char *shell = "/system/bin/sh"; char *command = NULL, **run = NULL; int runs = 0, login = 0, named = 0, line_mode = 0; uint32_t uid = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i];
         if (!strcmp(a, "--daemon")) return daemon_main();
+        if (!strcmp(a, "--line")) {
+            setenv("TERM", "xterm-256color", 1); line_mode = 1;
+            command = (char *)"cd /sdcard 2>/dev/null; export HOSTNAME=android; app welcome; exec /system/bin/sh"; break;
+        }
         if (!strcmp(a, "-v") || !strcmp(a, "--version")) { puts("1.0:Bootbox"); return 0; }
         if (!strcmp(a, "-V")) { puts("100"); return 0; }
         if (!strcmp(a, "-h") || !strcmp(a, "--help")) { puts("su [-l] [-s SHELL] [USER] [-c COMMAND | PROGRAM ARGUMENT...]"); return 0; }
@@ -203,10 +247,10 @@ int main(int argc, char **argv, char **environ_) {
     if (!run) { run = line; runs = n; }
 
     static char data[MAX_DATA]; size_t size = 0; char dir[4096];
-    struct request q = {.uid = uid, .argc = (uint32_t)runs, .tty = isatty(0) && isatty(1)};
+    struct request q = {.uid = uid, .argc = (uint32_t)runs, .tty = line_mode || (isatty(0) && isatty(1))};
     add(data, &size, getcwd(dir, sizeof dir) ? dir : "/");
     for (int i = 0; i < runs; i++) add(data, &size, run[i]);
-    for (char **e = environ_; *e; e++, q.envc++) add(data, &size, *e);
+    for (char **e = environ; *e; e++, q.envc++) add(data, &size, *e);
     q.size = (uint32_t)size;
 
     struct sockaddr_un a; int len = address(&a), s = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
@@ -215,7 +259,7 @@ int main(int argc, char **argv, char **environ_) {
     if (getsockopt(s, SOL_SOCKET, SO_PEERCRED, &c, &cl) || c.uid) { fprintf(stderr, "su: not the root daemon\n"); return 1; }
     signal(SIGPIPE, SIG_IGN);
     if (all(s, &q, sizeof q, 1) || all(s, data, size, 1)) return 1;
-    if (q.tty ? terminal(s) : send_fds(s, (int[]){0, 1, 2}, 3)) { fprintf(stderr, "su: failed\n"); return 1; }
+    if (line_mode ? framed(s) : q.tty ? terminal(s) : send_fds(s, (int[]){0, 1, 2}, 3)) { fprintf(stderr, "su: failed\n"); return 1; }
     int32_t code = 255;
     if (all(s, &code, sizeof code, 0)) return 255;
     return code;

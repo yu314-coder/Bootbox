@@ -8,6 +8,8 @@ struct Catalog: Decodable {
         let name, asset, sha256: String
         let size: Int64                 // of the download
         let gzip: Bool
+        let since: Int?                 // the version that brought this file, when it is not the system's first
+        let base: URL?                  // where it is, when not with the others
     }
     struct System: Decodable {
         let version: Int
@@ -16,8 +18,8 @@ struct Catalog: Decodable {
         let disk: String                // the file of the disk the system writes to,
         let capacity: Int64             // and the size it is given; it takes only as much room as is used
         var download: Int64 { files.reduce(0) { $0 + $1.size } }
-        /// A newer version replaces the system's own files; the disk with everything kept in it stays.
-        var update: System { System(version: version, onDisk: onDisk, files: files.filter { $0.name != disk }, disk: disk, capacity: capacity) }
+        /// What a system of an earlier version needs: the files that changed since. The disk with everything kept in it stays.
+        func update(from v: Int) -> System { System(version: version, onDisk: onDisk, files: files.filter { $0.name != disk && ($0.since ?? 2) > v }, disk: disk, capacity: capacity) }
     }
     let base: URL
     let source: URL                     // the page with sources and licences
@@ -52,13 +54,18 @@ final class Installer: ObservableObject {
     /// A newer version than the installed one is in the catalog.
     func hasUpdate(_ g: Guest, in base: URL) -> Bool { Self.outdated(g, in: base) }
     static func outdated(_ g: Guest, in base: URL) -> Bool {
-        guard let s = Catalog.shared[g], let t = try? String(contentsOf: base.appendingPathComponent(g.rawValue).appendingPathComponent("version"), encoding: .utf8) else { return false }
-        return (Int(t.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0) < s.version
+        guard let s = Catalog.shared[g], let v = installedVersion(g, in: base) else { return false }
+        return v < s.version
     }
+    static func installedVersion(_ g: Guest, in base: URL) -> Int? {
+        (try? String(contentsOf: base.appendingPathComponent(g.rawValue).appendingPathComponent("version"), encoding: .utf8)).map { Int($0.trimmingCharacters(in: .whitespacesAndNewlines)) ?? 0 }
+    }
+    /// Systems before version 2 cannot draw on the GPU and know nothing of Retina screens.
+    static func beforeGpu(_ g: Guest, in base: URL) -> Bool { (installedVersion(g, in: base) ?? 2) < 2 }
 
     func install(_ g: Guest, in base: URL, update: Bool = false, done: @escaping () -> Void) {
         guard running[g] == nil, let all = Catalog.shared[g] else { return }
-        let system = update ? all.update : all
+        let system = update ? all.update(from: Self.installedVersion(g, in: base) ?? 0) : all
         errors[g] = nil
         running[g] = Progress(text: "Starting…")
         tasks[g] = Task {
@@ -116,7 +123,7 @@ final class Installer: ObservableObject {
             let folder = base.appendingPathComponent(g.rawValue, isDirectory: true)
             for f in s.files { _ = try fm.replaceItemAt(folder.appendingPathComponent(f.name), withItemAt: dir.appendingPathComponent(f.name + ".new")) }
             // What was changed in the old version's system files does not fit the new ones.
-            if g == .android { try? fm.removeItem(at: folder.appendingPathComponent(Machine.changes)) }
+            if g == .android, s.files.contains(where: { $0.name == "rootfs.img" }) { try? fm.removeItem(at: folder.appendingPathComponent(Machine.changes)) }
             try Data("\(s.version)\n".utf8).write(to: folder.appendingPathComponent("version"))
             try? fm.removeItem(at: dir)
             return
@@ -141,7 +148,7 @@ final class Installer: ObservableObject {
 
     /// Fetches what is missing of a file; a broken connection is tried again from there.
     nonisolated private static func download(_ f: Catalog.File, to part: URL, _ report: @escaping @Sendable (Int64) -> Void) async throws {
-        var source = Catalog.shared.base
+        var source = f.base ?? Catalog.shared.base
         #if DEBUG
         if let s = ProcessInfo.processInfo.environment["BOOTBOX_SOURCE"] { source = URL(string: s)! }
         #endif

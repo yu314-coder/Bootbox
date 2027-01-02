@@ -47,6 +47,8 @@ final class AndroidControl: ObservableObject {
         #endif
         run("while [ \"$(getprop sys.boot_completed)\" != 1 ]; do sleep 0.3; done")
         // The home screen keeps its upright layout, squeezed, on a phone that lies on its side unless it is allowed to turn.
+        // The terminal came later than the home screen: its icon goes into the first free place of the bottom row, once.
+        run(Self.terminalIcon)
         run("p=/data/data/com.android.launcher3/shared_prefs/com.android.launcher3.prefs.xml; i=0; while [ ! -s $p ] && [ $i -lt 20 ]; do sleep 0.3; i=$((i+1)); done; [ -s $p ] && ! grep -q pref_allowRotation $p && { am force-stop com.android.launcher3; x=$(sed 's#</map>#<boolean name=\"pref_allowRotation\" value=\"true\" /></map>#' $p); echo \"$x\" > $p; input keyevent 3; }; true") { [weak self] _, _ in
             guard let self else { return }
             self.ready = true
@@ -58,6 +60,15 @@ final class AndroidControl: ObservableObject {
             self.run("for p in com.android.documentsui com.bootbox.web com.android.providers.downloads com.android.providers.downloads.ui; do appops set $p REQUEST_INSTALL_PACKAGES allow; done; [ \"$(settings get global bootbox_name)\" = 1 ] || { settings put global device_name Bootbox; settings put global bootbox_name 1; }")
         }
     }
+
+    private static let terminalIcon = """
+        [ "$(settings get global bootbox_terminal)" = 1 ] || { d=/data/data/com.android.launcher3/databases/launcher.db; i=0
+        while [ $i -lt 20 ] && [ "$(sqlite3 $d 'select count(*) from favorites' 2>/dev/null || echo 0)" -lt 5 ]; do sleep 0.3; i=$((i+1)); done
+        y=$(sqlite3 $d "select max(cellY) from favorites where container=-100 and screen=0 and itemType=0")
+        x=0; while [ -n "$y" ] && [ $x -lt 4 ] && [ "$(sqlite3 $d "select count(*) from favorites where container=-100 and screen=0 and cellX=$x and cellY=$y")" != 0 ]; do x=$((x+1)); done
+        [ -n "$y" ] && [ $x -lt 4 ] && am force-stop com.android.launcher3 && sqlite3 $d "insert into favorites (_id,title,intent,container,screen,cellX,cellY,spanX,spanY,itemType,profileId) select max(_id)+1,'Terminal','#Intent;action=android.intent.action.MAIN;category=android.intent.category.LAUNCHER;launchFlags=0x10200000;component=com.bootbox.terminal/.Terminal;end',-100,0,$x,$y,1,1,0,0 from favorites"
+        settings put global bootbox_terminal 1; input keyevent 3; }; true
+        """.split(separator: "\n").joined(separator: "; ")
 
     func key(_ code: Int, long: Bool = false) { run("input keyevent \(long ? "--longpress " : "")\(code)") }
 

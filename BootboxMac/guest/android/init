@@ -29,10 +29,20 @@ mount -t overlay overlay -o lowerdir=/lower,upperdir=/upper/u,workdir=/upper/w /
 N=/newroot
 cp /screen $N/vendor/bin/vncserver; cp /install.sh $N/system/bin/bootbox-install
 cp /su $N/system/bin/su; rm -f $N/system/xbin/su; ln -s /system/bin/su $N/system/xbin/su
+# The terminal: its app, and the command that installs apps. Files that are the same stay as they are, so that Android does
+# not take them for new ones at each start.
+same() { cmp -s $1 $2 || { mkdir -p ${2%/*}; cp $1 $2; }; }
+same /app.sh $N/system/bin/app; same /Terminal.apk $N/system/product/app/Terminal/Terminal.apk
+chmod 0755 $N/system/bin/app $N/system/product/app/Terminal; chmod 0644 $N/system/product/app/Terminal/Terminal.apk
 G=$(ip route | sed -n 's/^default via \([0-9.]*\).*/\1/p' | head -1); DNS=$(cut -d' ' -f1 /dns 2>/dev/null)
-# Android drops the default route when it takes the network over: a small service puts it back.
+# A small service, started when Android is up. Android drops the default route when it takes the network over: it puts it back.
 cat > $N/system/bin/bootbox-route <<X
 #!/system/bin/sh
+# The shared folder once more, where Android's own view of the storage (/sdcard) takes its files from: that one does not
+# look into what is mounted inside it, and every app would find the folder empty.
+p=/mnt/pass_through/0/emulated/0/Shared
+i=0; while ! [ -d \$p ] && [ \$i -lt 60 ]; do sleep 1; i=\$((i+1)); done
+mount | grep -q " \$p " || mount --bind /data/media/0/Shared \$p
 while :; do ip route | grep -q ^default || ip route add default via $G dev eth0 2>/dev/null; sleep 3; done
 X
 cat > $N/vendor/etc/init/bootbox.rc <<X

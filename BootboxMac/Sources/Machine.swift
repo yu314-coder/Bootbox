@@ -100,6 +100,15 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
     /// Half of the Mac's memory, between 4 and 8 GB.
     static var memory: UInt64 { min(max(ProcessInfo.processInfo.physicalMemory / 2, 4 << 30), 8 << 30) }
 
+    /// What a system gets of the Mac: the user's choice, or else what suits most.
+    func cores(_ g: Guest) -> Int { let n = UserDefaults.standard.integer(forKey: "cores.\(g.rawValue)"); return n > 0 ? min(n, Self.cores) : Self.cores }
+    func memory(_ g: Guest) -> Int { let n = UserDefaults.standard.integer(forKey: "memory.\(g.rawValue)"); return n > 0 ? n : Int(Self.memory >> 20) }
+    func set(cores n: Int, _ g: Guest) { objectWillChange.send(); UserDefaults.standard.set(n, forKey: "cores.\(g.rawValue)") }
+    func set(memory n: Int, _ g: Guest) { objectWillChange.send(); UserDefaults.standard.set(n, forKey: "memory.\(g.rawValue)") }
+    /// The files of a system that change while it is used: what a snapshot keeps.
+    func snapshotFiles(_ g: Guest) -> [String] { g.disks.filter { !$0.readOnly }.map(\.file) }
+    func folder(_ g: Guest) -> URL { base.appendingPathComponent(g.rawValue, isDirectory: true) }
+
     override init() {
         var base = Self.standard
         if let mark = UserDefaults.standard.data(forKey: "folder") {
@@ -152,11 +161,9 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
         FileManager.default.fileExists(atPath: base.appendingPathComponent(Guest.android.rawValue).appendingPathComponent(Self.changes).path)
     }
 
-    /// The space a system takes on the disk.
+    /// The space a system takes on the disk, without its snapshots.
     func space(_ g: Guest) -> Int64 {
-        let keys: Set<URLResourceKey> = [.totalFileAllocatedSizeKey]
-        let files = (try? FileManager.default.contentsOfDirectory(at: base.appendingPathComponent(g.rawValue), includingPropertiesForKeys: Array(keys))) ?? []
-        return files.reduce(0) { $0 + Int64((try? $1.resourceValues(forKeys: keys))?.totalFileAllocatedSize ?? 0) }
+        ((try? FileManager.default.contentsOfDirectory(at: folder(g), includingPropertiesForKeys: nil)) ?? []).filter { $0.lastPathComponent != "Snapshots" }.reduce(0) { $0 + Machines.used($1) }
     }
 
     func refresh() {
@@ -171,19 +178,19 @@ final class Machine: NSObject, ObservableObject, VZVirtualMachineDelegate {
     }
 
     /// Systems of the first version cannot draw on the GPU and know nothing of Retina screens until they are updated.
-    var drawsOnGpu: Bool { gpu.available && !prefersCores && !Installer.outdated(guest, in: base) }
+    var drawsOnGpu: Bool { gpu.available && !prefersCores && !Installer.beforeGpu(guest, in: base) }
 
     func configuration(display size: CGSize) throws -> VZVirtualMachineConfiguration {
         // Whole multiples of 8: every guest's display driver takes them as they are. Linux gets the window's real pixels
         // and is told how many of them make a point.
-        let scale = Installer.outdated(guest, in: base) ? 1 : max(1, NSScreen.main?.backingScaleFactor ?? 1)
+        let scale = Installer.beforeGpu(guest, in: base) ? 1 : max(1, NSScreen.main?.backingScaleFactor ?? 1)
         if guest == .android { androidSize = device.pixels(gpu: drawsOnGpu) }
         let display = guest == .android ? androidSize
             : CGSize(width: max(640, Int(size.width * scale) / 8 * 8), height: max(480, Int(size.height * scale) / 8 * 8))
         let c = VZVirtualMachineConfiguration()
         c.platform = VZGenericPlatformConfiguration()
-        c.cpuCount = Self.cores
-        c.memorySize = Self.memory
+        c.cpuCount = cores(guest)
+        c.memorySize = UInt64(memory(guest)) << 20
 
         let boot = VZLinuxBootLoader(kernelURL: kernel)
         boot.initialRamdiskURL = initrd

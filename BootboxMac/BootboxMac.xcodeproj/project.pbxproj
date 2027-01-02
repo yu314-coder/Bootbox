@@ -8,30 +8,44 @@
 
 /* Begin PBXBuildFile section */
 		242A0298710063FC519D8926 /* AndroidControl.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6C86C77B7299517BA820A010 /* AndroidControl.swift */; };
+		384C234714644A315B373679 /* Terminal.swift in Sources */ = {isa = PBXBuildFile; fileRef = D1F0047F3B4383F32640B973 /* Terminal.swift */; };
 		42683AE0D94E71F57250DA80 /* Machine.swift in Sources */ = {isa = PBXBuildFile; fileRef = 8E5BBF8A6FF5C511A1AB3A37 /* Machine.swift */; };
 		49EFD919844E09F306DB4AF9 /* AndroidPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = EF81BE051B326A81B9D53CAF /* AndroidPanel.swift */; };
+		4B49D562BC4935E31F9DF86A /* DiscImage.swift in Sources */ = {isa = PBXBuildFile; fileRef = 963F378B5F67B709C31B6CD9 /* DiscImage.swift */; };
 		5B31B179A0A7C5B593578071 /* host.m in Sources */ = {isa = PBXBuildFile; fileRef = 8CA88C6CD64DC006C479F089 /* host.m */; };
 		6BDC10DA94E15599A1A451A8 /* Installer.swift in Sources */ = {isa = PBXBuildFile; fileRef = 2C5A05EEEFD03E2CB496E5C2 /* Installer.swift */; };
 		6E260EBDFAC28FA095DC3584 /* Gpu.swift in Sources */ = {isa = PBXBuildFile; fileRef = E703C35984A3FB6B890AE7D1 /* Gpu.swift */; };
 		75AF8D182CA44B06DE8DE817 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = F0E101AB1DC4E8FDF0DD347F /* Assets.xcassets */; };
+		79BDFE7B7F65BE3CE28F0919 /* Manager.swift in Sources */ = {isa = PBXBuildFile; fileRef = B76C5C744C84BB8C0A8AFF27 /* Manager.swift */; };
+		85C2A144D273FD18465E9318 /* xterm.js in Resources */ = {isa = PBXBuildFile; fileRef = E999FD782DCB07479B11F042 /* xterm.js */; };
 		9156D50ABA8CB0E2358088ED /* BootboxMacApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = E751A3475F281A60EFFE8216 /* BootboxMacApp.swift */; };
 		A8F0237AF13BA2DA7409EB99 /* render.c in Sources */ = {isa = PBXBuildFile; fileRef = C7C41236DA1370C58909965F /* render.c */; };
+		AE2949CE58CFFE684B2AFBAB /* OwnMachines.swift in Sources */ = {isa = PBXBuildFile; fileRef = 7E1A5679D4FB0779DBEFC2A2 /* OwnMachines.swift */; };
 		C3F0C9072E08283A01B450CD /* systems.json in Resources */ = {isa = PBXBuildFile; fileRef = 02212697F688B74F7613EC45 /* systems.json */; };
+		C6A23CB9E6787A50C35E7B91 /* terminal.html in Resources */ = {isa = PBXBuildFile; fileRef = 1580451ABE819B84D5C7EF6E /* terminal.html */; };
+		E27F8EDCD74F1DFEF4380D53 /* xterm.css in Resources */ = {isa = PBXBuildFile; fileRef = E42491782D590366453DA048 /* xterm.css */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXFileReference section */
 		02212697F688B74F7613EC45 /* systems.json */ = {isa = PBXFileReference; lastKnownFileType = text.json; path = systems.json; sourceTree = "<group>"; };
 		06C6090841FCBCCE77905110 /* line.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = line.h; sourceTree = "<group>"; };
+		1580451ABE819B84D5C7EF6E /* terminal.html */ = {isa = PBXFileReference; lastKnownFileType = text.html; path = terminal.html; sourceTree = "<group>"; };
 		2C5A05EEEFD03E2CB496E5C2 /* Installer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Installer.swift; sourceTree = "<group>"; };
 		59426377108674C78DBAB937 /* host.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = host.h; sourceTree = "<group>"; };
 		6C86C77B7299517BA820A010 /* AndroidControl.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AndroidControl.swift; sourceTree = "<group>"; };
+		7E1A5679D4FB0779DBEFC2A2 /* OwnMachines.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OwnMachines.swift; sourceTree = "<group>"; };
 		8CA88C6CD64DC006C479F089 /* host.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = host.m; sourceTree = "<group>"; };
 		8E5BBF8A6FF5C511A1AB3A37 /* Machine.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Machine.swift; sourceTree = "<group>"; };
+		963F378B5F67B709C31B6CD9 /* DiscImage.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = DiscImage.swift; sourceTree = "<group>"; };
 		9BA19A8ED4B11E766D6A0170 /* gl3.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = gl3.h; sourceTree = "<group>"; };
 		B2035B600B1648E32667BB7E /* BootboxMac.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = BootboxMac.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		B76C5C744C84BB8C0A8AFF27 /* Manager.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Manager.swift; sourceTree = "<group>"; };
 		C7C41236DA1370C58909965F /* render.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = render.c; sourceTree = "<group>"; };
+		D1F0047F3B4383F32640B973 /* Terminal.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Terminal.swift; sourceTree = "<group>"; };
+		E42491782D590366453DA048 /* xterm.css */ = {isa = PBXFileReference; lastKnownFileType = text.css; path = xterm.css; sourceTree = "<group>"; };
 		E703C35984A3FB6B890AE7D1 /* Gpu.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = Gpu.swift; sourceTree = "<group>"; };
 		E751A3475F281A60EFFE8216 /* BootboxMacApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BootboxMacApp.swift; sourceTree = "<group>"; };
+		E999FD782DCB07479B11F042 /* xterm.js */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.javascript; path = xterm.js; sourceTree = "<group>"; };
 		EF81BE051B326A81B9D53CAF /* AndroidPanel.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = AndroidPanel.swift; sourceTree = "<group>"; };
 		F0E101AB1DC4E8FDF0DD347F /* Assets.xcassets */ = {isa = PBXFileReference; lastKnownFileType = folder.assetcatalog; path = Assets.xcassets; sourceTree = "<group>"; };
 /* End PBXFileReference section */
@@ -69,10 +83,20 @@
 			isa = PBXGroup;
 			children = (
 				33B11C0A6C89AC2197D3589A /* gpu */,
+				E5C7BB582CF32DD9CCFCD67E /* qemu-aload */,
 				8B6B1F43F167BC80DD8FC969 /* Resources */,
 				A8EB166EBFEEEFF457BC2580 /* Sources */,
+				899FE8DC5088B24B648193AF /* terminal */,
 				41CF95F36BF60B565F02BE01 /* Products */,
 			);
+			sourceTree = "<group>";
+		};
+		899FE8DC5088B24B648193AF /* terminal */ = {
+			isa = PBXGroup;
+			children = (
+				1580451ABE819B84D5C7EF6E /* terminal.html */,
+			);
+			path = terminal;
 			sourceTree = "<group>";
 		};
 		8B6B1F43F167BC80DD8FC969 /* Resources */ = {
@@ -90,11 +114,25 @@
 				6C86C77B7299517BA820A010 /* AndroidControl.swift */,
 				EF81BE051B326A81B9D53CAF /* AndroidPanel.swift */,
 				E751A3475F281A60EFFE8216 /* BootboxMacApp.swift */,
+				963F378B5F67B709C31B6CD9 /* DiscImage.swift */,
 				E703C35984A3FB6B890AE7D1 /* Gpu.swift */,
 				2C5A05EEEFD03E2CB496E5C2 /* Installer.swift */,
 				8E5BBF8A6FF5C511A1AB3A37 /* Machine.swift */,
+				B76C5C744C84BB8C0A8AFF27 /* Manager.swift */,
+				7E1A5679D4FB0779DBEFC2A2 /* OwnMachines.swift */,
+				D1F0047F3B4383F32640B973 /* Terminal.swift */,
 			);
 			path = Sources;
+			sourceTree = "<group>";
+		};
+		E5C7BB582CF32DD9CCFCD67E /* qemu-aload */ = {
+			isa = PBXGroup;
+			children = (
+				E42491782D590366453DA048 /* xterm.css */,
+				E999FD782DCB07479B11F042 /* xterm.js */,
+			);
+			name = "qemu-aload";
+			path = "../Bootbox/web/vendor/qemu-aload";
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -158,6 +196,9 @@
 			files = (
 				75AF8D182CA44B06DE8DE817 /* Assets.xcassets in Resources */,
 				C3F0C9072E08283A01B450CD /* systems.json in Resources */,
+				C6A23CB9E6787A50C35E7B91 /* terminal.html in Resources */,
+				E27F8EDCD74F1DFEF4380D53 /* xterm.css in Resources */,
+				85C2A144D273FD18465E9318 /* xterm.js in Resources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -171,9 +212,13 @@
 				242A0298710063FC519D8926 /* AndroidControl.swift in Sources */,
 				49EFD919844E09F306DB4AF9 /* AndroidPanel.swift in Sources */,
 				9156D50ABA8CB0E2358088ED /* BootboxMacApp.swift in Sources */,
+				4B49D562BC4935E31F9DF86A /* DiscImage.swift in Sources */,
 				6E260EBDFAC28FA095DC3584 /* Gpu.swift in Sources */,
 				6BDC10DA94E15599A1A451A8 /* Installer.swift in Sources */,
 				42683AE0D94E71F57250DA80 /* Machine.swift in Sources */,
+				79BDFE7B7F65BE3CE28F0919 /* Manager.swift in Sources */,
+				AE2949CE58CFFE684B2AFBAB /* OwnMachines.swift in Sources */,
+				384C234714644A315B373679 /* Terminal.swift in Sources */,
 				5B31B179A0A7C5B593578071 /* host.m in Sources */,
 				A8F0237AF13BA2DA7409EB99 /* render.c in Sources */,
 			);
@@ -191,7 +236,7 @@
 				CODE_SIGN_ENTITLEMENTS = BootboxMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (
@@ -279,7 +324,7 @@
 				CODE_SIGN_ENTITLEMENTS = BootboxMac.entitlements;
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 2;
+				CURRENT_PROJECT_VERSION = 3;
 				ENABLE_HARDENED_RUNTIME = YES;
 				GENERATE_INFOPLIST_FILE = YES;
 				HEADER_SEARCH_PATHS = (

@@ -7,6 +7,7 @@ struct AndroidToolbar: View {
     @ObservedObject var control: AndroidControl
     @Binding var zoom: Bool
     @State private var more = false
+    @Environment(\.openWindow) private var openWindow
 
     var body: some View {
         ScrollView(.vertical) {
@@ -26,6 +27,7 @@ struct AndroidToolbar: View {
                 button("circle.fill", "Home") { control.key(3) }
                 button("square.fill", "Recent apps") { control.key(187) }
                 line
+                button("terminal.fill", "Terminal: a root shell, to install apps with “app install” and for everything else") { openWindow(id: "terminal", value: TerminalWindow.Target.android(UUID())) }
                 button("ellipsis", "Extended controls") { more = true }
             }
             .padding(.vertical, 10).frame(maxWidth: .infinity)
@@ -64,6 +66,7 @@ struct ExtendedControls: View {
     @ObservedObject var machine: Machine
     @ObservedObject var control: AndroidControl
     @Environment(\.dismiss) private var dismiss
+    @Environment(\.openWindow) private var openWindow
     @State private var page = Page.apps
     @AppStorage("android.lat") private var latitude = "25.0330"
     @AppStorage("android.lon") private var longitude = "121.5654"
@@ -78,12 +81,10 @@ struct ExtendedControls: View {
     @State private var recording = false
     @State private var picking = false
     @State private var packages: [String] = []
-    @State private var command = ""
-    @State private var output = ""
 
     enum Page: String, CaseIterable {
         case apps = "Apps", location = "Location", battery = "Battery", network = "Network", pad = "Directional pad"
-        case record = "Record", settings = "Settings", shell = "Shell"
+        case record = "Record", settings = "Settings", shell = "Terminal"
         var icon: String {
             switch self {
             case .apps: return "square.grid.2x2"; case .location: return "location"; case .battery: return "battery.75"
@@ -205,13 +206,15 @@ struct ExtendedControls: View {
             .formStyle(.grouped)
         case .shell:
             VStack(alignment: .leading, spacing: 10) {
-                HStack {
-                    TextField("Command", text: $command).onSubmit(runCommand).font(.system(.body, design: .monospaced)).textFieldStyle(.roundedBorder)
-                    Button("Run", action: runCommand).disabled(command.isEmpty)
+                Button("Open a Terminal") { openWindow(id: "terminal", value: TerminalWindow.Target.android(UUID())); dismiss() }.controlSize(.large)
+                Text("A root shell in a window of its own, as often as you like. The app **Terminal** in Android is the same.").fixedSize(horizontal: false, vertical: true)
+                Divider().padding(.vertical, 4)
+                Grid(alignment: .leading, horizontalSpacing: 18, verticalSpacing: 7) {
+                    ForEach([("app install", "choose from the packages in Shared and Download"), ("app install FILE", "install an .apk, .apks or .xapk file"), ("app install ADDRESS", "download an app package and install it"), ("app list", "the apps you installed"), ("app open NAME", "start an app"), ("app remove NAME", "uninstall an app")], id: \.0) { c, t in
+                        GridRow { Text(c).font(.system(.body, design: .monospaced)).textSelection(.enabled); Text(t).foregroundStyle(.secondary) }
+                    }
                 }
-                Text("Commands run as root. Apps in Android get root with su.").font(.callout).foregroundStyle(.secondary)
-                ScrollView { Text(output).font(.system(.callout, design: .monospaced)).textSelection(.enabled).frame(maxWidth: .infinity, alignment: .leading).padding(10) }
-                    .background(.black.opacity(0.35), in: RoundedRectangle(cornerRadius: 8))
+                Text("The Mac's shared folder is /sdcard/Shared there. In Android's own apps, root is there with su.").font(.callout).foregroundStyle(.secondary).padding(.top, 4)
             }
             .padding(20)
         }
@@ -220,7 +223,6 @@ struct ExtendedControls: View {
     private func pad(_ icon: String, _ code: Int) -> some View {
         Button { control.key(code) } label: { Image(systemName: icon).font(.title3).frame(width: 52, height: 40) }.buttonStyle(.bordered)
     }
-    private func runCommand() { control.run(command) { _, t in output = t } }
     private func setBattery() {
         control.run("dumpsys battery set level \(Int(battery)); dumpsys battery set ac \(charging ? 1 : 0); dumpsys battery set status \(charging ? 2 : 3)")
     }

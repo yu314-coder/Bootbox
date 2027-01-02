@@ -1,0 +1,35 @@
+<!DOCTYPE html>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<link rel="stylesheet" href="xterm.css">
+<style>html,body{margin:0;height:100%;background:#0b0f16;overflow:hidden}#t{position:absolute;inset:6px 0 4px 8px}.xterm-viewport{background:transparent!important}</style>
+<div id="t"></div>
+<script src="xterm.js"></script>
+<script>
+// The terminal of the Mac app's windows and of the Terminal app in Android. Each gives it a line to its system:
+// send(text), size(columns, rows), ready(); what comes back is handed to out(base64).
+const N = window.Native || (h => ({ send: s => h.postMessage(['send', s]), size: (c, r) => h.postMessage(['size', c, r]), ready: () => h.postMessage(['ready']) }))(webkit.messageHandlers.line);
+const q = new URLSearchParams(location.search), touch = !!window.Native;
+const t = new Terminal({ fontFamily: touch ? 'monospace' : 'Menlo, monospace', fontSize: +(q.get('size') || 13), cursorBlink: true, scrollback: 10000, macOptionIsMeta: true,
+    theme: { background: '#0b0f16', foreground: '#dfe6f0', cursor: '#7fb4ff', selectionBackground: '#37527a' } });
+t.open(document.getElementById('t'));
+t.onData(s => N.send(s)); t.onBinary(s => N.send(s));
+function fit() {
+    const c = t._core._renderService.dimensions.css.cell, b = document.getElementById('t');
+    if (!c.width) return;
+    const w = Math.max(20, Math.floor((b.clientWidth - 14) / c.width)), h = Math.max(4, Math.floor(b.clientHeight / c.height));
+    if (w !== t.cols || h !== t.rows) t.resize(w, h);
+    N.size(t.cols, t.rows);
+}
+let later; addEventListener('resize', () => { clearTimeout(later); later = setTimeout(fit, 80); });
+function out(s) { const b = atob(s), a = new Uint8Array(b.length); for (let i = 0; i < a.length; i++) a[i] = b.charCodeAt(i); t.write(a); }
+function font(n) { t.options.fontSize = n; fit(); }
+// A key with a name, as the program in the terminal wants it (cursor keys have two forms).
+function key(k, mod) {
+    const a = { up: 'A', down: 'B', right: 'C', left: 'D', home: 'H', end: 'F' }[k];
+    N.send(a ? (mod ? '\x1b[1;' + mod + a : (t.modes.applicationCursorKeysMode ? '\x1bO' : '\x1b[') + a)
+        : { pageup: '\x1b[5~', pagedown: '\x1b[6~', delete: '\x1b[3~', insert: '\x1b[2~' }[k] || '');
+    t.scrollToBottom();
+}
+function paste(s) { t.paste(s); }
+requestAnimationFrame(() => { fit(); N.ready(); if (!touch) t.focus(); });
+</script>

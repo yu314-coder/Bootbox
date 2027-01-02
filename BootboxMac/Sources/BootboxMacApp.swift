@@ -6,10 +6,11 @@ struct BootboxMacApp: App {
     @NSApplicationDelegateAdaptor(Delegate.self) private var delegate
     @StateObject private var machine = Machine()
     @StateObject private var installer = Installer()
+    @StateObject private var machines = Machines()
     var body: some Scene {
         Window("Bootbox", id: "main") {
-            ContentView(machine: machine, installer: installer)
-                .onAppear { delegate.machine = machine }
+            ContentView(machine: machine, installer: installer, machines: machines)
+                .onAppear { delegate.machine = machine; delegate.machines = machines }
         }
         .defaultSize(width: 1180, height: 760)
         .commands {
@@ -24,25 +25,49 @@ struct BootboxMacApp: App {
                 Link("Privacy Policy", destination: URL(string: "https://yu314-coder.github.io/privacy.html")!)
             }
         }
+        WindowGroup("Machine", id: "machine", for: UUID.self) { $id in
+            if let id { OwnWindow(runner: machines.runner(id), machines: machines, shared: machine.shared) }
+        }
+        .defaultSize(width: 1180, height: 760).commandsRemoved()
+        WindowGroup("Terminal", id: "terminal", for: TerminalWindow.Target.self) { $t in
+            if let t { TerminalWindow(target: t, machine: machine, machines: machines) }
+        }
+        .defaultSize(width: 760, height: 460).commandsRemoved()
     }
 }
 
-/// Quitting shuts a running system down first, so that nothing in it is lost.
+/// Quitting shuts the running systems down first, so that nothing in them is lost.
 @MainActor
 final class Delegate: NSObject, NSApplicationDelegate {
     weak var machine: Machine?
+    weak var machines: Machines?
     #if DEBUG
     func applicationWillFinishLaunching(_ n: Notification) { Aside.start() }
     #endif
-    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { true }
+    /// A machine whose window was closed goes on running; the app then stays, too.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { machines?.running.isEmpty ?? true }
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows v: Bool) -> Bool { true }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        guard let machine, machine.vm != nil else { return .terminateNow }
-        machine.requestStop()
+        let own = machines?.running ?? []
+        guard machine?.vm != nil || !own.isEmpty else { return .terminateNow }
+        if !own.isEmpty, !ask(own.count == 1 ? "“\(name(own[0]))” is running." : "\(own.count) machines are running.", "They are asked to shut down before Bootbox quits.", "Shut Down and Quit") { return .terminateCancel }
+        if machine?.vm != nil { machine?.requestStop() }
+        own.forEach { $0.requestStop() }
         Task {
-            for _ in 0..<150 where machine.vm != nil { try? await Task.sleep(for: .seconds(0.1)) }
+            for _ in 0..<(own.isEmpty ? 150 : 300) where machine?.vm != nil || own.contains(where: { $0.vm != nil }) { try? await Task.sleep(for: .seconds(0.1)) }
+            let left = own.filter { $0.vm != nil }
+            if let first = left.first, !ask("“\(name(first))” has not shut down.", "Not every system answers the power button, an installer for example. Powering it off is like pulling the plug: what is not saved is lost.", "Power Off and Quit") {
+                sender.reply(toApplicationShouldTerminate: false); return
+            }
             sender.reply(toApplicationShouldTerminate: true)
         }
         return .terminateLater
+    }
+    private func name(_ r: Runner) -> String { machines?[r.id]?.name ?? "" }
+    private func ask(_ title: String, _ text: String, _ yes: String) -> Bool {
+        let a = NSAlert(); a.messageText = title; a.informativeText = text; a.addButton(withTitle: yes); a.addButton(withTitle: "Cancel")
+        return a.runModal() == .alertFirstButtonReturn
     }
 }
 
@@ -78,6 +103,21 @@ final class ScreenView: VZVirtualMachineView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow(); connect()
         if window != nil { DispatchQueue.main.async { [weak self] in self.map { _ = $0.window?.makeFirstResponder($0) } } }
+    }
+    /// Gives the system the size of the window in points, for systems that do not know Retina screens: everything in them
+    /// would be half as large with the real pixels.
+    var followsPoints = false
+    private var sizing: Timer?
+    override func setFrameSize(_ s: NSSize) {
+        super.setFrameSize(s)
+        guard followsPoints else { return }
+        sizing?.invalidate()
+        sizing = Timer.scheduledTimer(withTimeInterval: 0.3, repeats: false) { [weak self] _ in MainActor.assumeIsolated { self?.followSize() } }
+    }
+    func followSize() {
+        guard let d = machine?.graphicsDevices.first?.displays.first, bounds.width > 100 else { return }
+        let s = CGSize(width: max(640, Int(bounds.width) / 8 * 8), height: max(480, Int(bounds.height) / 8 * 8))
+        if d.sizeInPixels != s { try? d.reconfigure(sizeInPixels: s) }
     }
     var onDrop: (([URL]) -> Bool)? { didSet { if onDrop == nil { unregisterDraggedTypes() } else { registerForDraggedTypes([.fileURL]) } } }
     private func files(_ i: NSDraggingInfo) -> [URL] {
@@ -236,159 +276,6 @@ struct AndroidStarting: View {
                         .font(.callout).foregroundStyle(.secondary)
                 }
             }
-        }
-    }
-}
-
-struct ContentView: View {
-    @ObservedObject var machine: Machine
-    @ObservedObject var installer: Installer
-    @State private var deleting: Guest?
-    @State private var undoing = false
-    @State private var choosing = false
-    #if DEBUG
-    private static var launched = false
-    #endif
-    private let mono = Font.system(.callout, design: .monospaced)
-
-    var body: some View {
-        GeometryReader { g in
-            if let vm = machine.vm {
-                if machine.guest == .android { AndroidScreen(machine: machine, control: machine.control, vm: vm) } else { MachineView(vm: vm, resizes: true) }
-            } else { ScrollView { menu(size: g.size).frame(minHeight: g.size.height) } }
-        }
-        .frame(minWidth: machine.vm == nil ? 800 : 340, minHeight: machine.vm == nil ? 560 : 440)
-        .background(Color(red: 0.02, green: 0.04, blue: 0.09))
-        .preferredColorScheme(.dark)
-        .fileImporter(isPresented: $choosing, allowedContentTypes: [.folder]) { if case .success(let u) = $0 { machine.use(folder: u) } }
-        .confirmationDialog("Delete \(deleting?.title ?? "")?", isPresented: Binding(get: { deleting != nil }, set: { if !$0 { deleting = nil } }), presenting: deleting) { g in
-            Button("Delete", role: .destructive) { machine.delete(g) }
-        } message: { _ in Text("Everything kept in it is lost, except the files in the shared folder. It can be installed again, as new.") }
-        .confirmationDialog("Put Android's system files back as they were installed?", isPresented: $undoing) {
-            Button("Undo Changes", role: .destructive) { machine.undoSystemChanges() }
-        } message: { Text("This undoes what was changed in /system and /vendor with root. Apps and their data stay.") }
-    }
-
-    private func menu(size: CGSize) -> some View {
-        VStack(spacing: 14) {
-            Text("Bootbox UEFI  Boot Manager").font(.system(.title3, design: .monospaced).bold())
-            ForEach(Guest.allCases) { row($0) }
-            if machine.guest == .android {
-                Picker("Device", selection: $machine.device) { ForEach(AndroidDevice.allCases) { Text($0.title).tag($0) } }.pickerStyle(.segmented).fixedSize()
-            }
-            if machine.gpu.available, machine.installed(machine.guest), !installer.hasUpdate(machine.guest, in: machine.base) {
-                Picker("Graphics", selection: $machine.prefersCores) {
-                    Text(machine.guest == .android ? "GPU, OpenGL ES 2.0" : "GPU, OpenGL 2.1").tag(false)
-                    Text(machine.guest == .android ? "Processor cores, OpenGL ES 3.1" : "Processor cores, OpenGL 4.5").tag(true)
-                }.pickerStyle(.segmented).fixedSize().help("The Mac's GPU is many times faster. A program that needs a newer OpenGL than it offers here runs with the processor cores.")
-            }
-            Text("\(Machine.cores) cores · \(Machine.memory >> 30) GB · \(graphics)").font(mono).foregroundStyle(.secondary)
-            mainButton(size: size)
-            Text(message).font(.callout).foregroundStyle(.secondary).multilineTextAlignment(.center).frame(maxWidth: 560)
-            HStack(spacing: 8) {
-                Text(machine.usesOwnFolder ? "Systems in \(machine.base.path)" : "Systems in the app's own folder").lineLimit(1).truncationMode(.middle)
-                Button("Choose Folder…") { choosing = true }
-                if machine.usesOwnFolder { Button("Use the App's Own") { machine.use(folder: nil) } }
-            }
-            .font(.callout).foregroundStyle(.secondary).controlSize(.small).frame(maxWidth: 560).disabled(installer.busy)
-        }
-        .padding(20).frame(maxWidth: .infinity, maxHeight: .infinity)
-        .onAppear {
-            #if DEBUG
-            if let g = ProcessInfo.processInfo.environment["BOOTBOX_GUEST"].flatMap(Guest.init) { machine.guest = g }
-            #endif
-            machine.refresh(); machine.gpu.start()
-            #if DEBUG
-            if let d = ProcessInfo.processInfo.environment["BOOTBOX_DEVICE"].flatMap(AndroidDevice.init) { machine.device = d }
-            guard !Self.launched else { return }
-            Self.launched = true
-            if let p = ProcessInfo.processInfo.environment["BOOTBOX_USE"] { machine.use(folder: URL(fileURLWithPath: p, isDirectory: true)) }
-            FileHandle.standardError.write(Data("FOLDER \(machine.base.path) \(machine.state) sandboxed \(NSHomeDirectory().contains("Containers"))\n".utf8))
-            if CommandLine.arguments.contains("--boot"), machine.state == .ready { machine.start(display: size) }
-            if CommandLine.arguments.contains("--install") { install(machine.guest) }
-            if CommandLine.arguments.contains("--update") { installer.install(machine.guest, in: machine.base, update: true) { machine.refresh(); FileHandle.standardError.write(Data("UPDATED \(installer.errors[machine.guest] ?? "ok")\n".utf8)) } }
-            machine.runScript()
-            #endif
-        }
-    }
-
-    private func row(_ g: Guest) -> some View {
-        HStack(spacing: 14) {
-            Button { machine.guest = g } label: {
-                HStack(spacing: 14) {
-                    Text(g.icon).font(.largeTitle)
-                    VStack(alignment: .leading, spacing: 4) {
-                        Text(g.title).font(.system(.headline, design: .monospaced))
-                        if let p = installer.running[g] {
-                            ProgressView(value: p.fraction)
-                            Text(p.text).font(mono).foregroundStyle(.secondary)
-                        } else {
-                            Text(g.detail).font(mono).foregroundStyle(.secondary)
-                            Text(installer.errors[g] ?? place(g)).font(mono).foregroundStyle(installer.errors[g] == nil ? Color.secondary : .orange)
-                                .fixedSize(horizontal: false, vertical: true)
-                        }
-                    }
-                    Spacer(minLength: 0)
-                }
-                .contentShape(Rectangle())
-            }
-            .buttonStyle(.plain)
-            if installer.running[g] != nil {
-                Button("Stop") { installer.stop(g) }
-            } else if machine.installed(g) {
-                Menu {
-                    if g == .android {
-                        Button("Undo Changes to System Files…") { undoing = true }.disabled(!machine.hasSystemChanges)
-                    }
-                    Button("Delete…", role: .destructive) { deleting = g }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize().accessibilityLabel("Options for \(g.title)")
-            } else if installer.hasPartial(g, in: machine.base) {
-                Button { installer.discard(g, in: machine.base) } label: { Image(systemName: "xmark.circle") }.buttonStyle(.borderless)
-                    .help("Remove the part already downloaded").accessibilityLabel("Remove the partial download of \(g.title)")
-            }
-        }
-        .padding(14).frame(width: 600)
-        .overlay(RoundedRectangle(cornerRadius: 8).stroke(machine.guest == g ? .blue : .gray.opacity(0.3)))
-    }
-
-    private func place(_ g: Guest) -> String {
-        if machine.installed(g) { return "installed, \(Installer.bytes(machine.space(g)))" }
-        guard let s = Catalog.shared[g] else { return "not available" }
-        return "not installed: \(Installer.bytes(s.download)) to download, \(Installer.bytes(s.onDisk)) on disk"
-    }
-
-    /// What the system's programs draw with.
-    private var graphics: String {
-        if installer.hasUpdate(machine.guest, in: machine.base) { return "graphics on the processor cores until the update" }
-        return !machine.gpu.available ? "graphics on \(machine.gpu.name)" : machine.prefersCores ? "graphics on the processor cores" : "graphics on the \(machine.gpu.name)"
-    }
-
-    private func install(_ g: Guest) { installer.install(g, in: machine.base) { machine.refresh() } }
-
-    @ViewBuilder private func mainButton(size: CGSize) -> some View {
-        let g = machine.guest
-        HStack {
-            if machine.installed(g) {
-                if installer.hasUpdate(g, in: machine.base), let s = Catalog.shared[g] {
-                    Button("Update (\(Installer.bytes(s.update.download)))") { installer.install(g, in: machine.base, update: true) { machine.refresh() } }
-                        .disabled(installer.running[g] != nil || machine.state == .starting).buttonStyle(.bordered)
-                        .help("Your files, apps and settings stay.\(g == .android ? " Changes to system files are put back." : "")")
-                }
-                Button("Boot ▶") { machine.start(display: size) }.disabled(machine.state == .starting || installer.running[g] != nil)
-            } else {
-                Button(installer.hasPartial(g, in: machine.base) ? "Continue Installing" : "Install") { install(g) }.disabled(installer.running[g] != nil)
-            }
-        }
-        .buttonStyle(.borderedProminent).controlSize(.large).keyboardShortcut(.defaultAction)
-    }
-
-    private var message: String {
-        switch machine.state {
-        case .failed(let e): return e
-        case .stopped: return "The system was shut down."
-        case .starting: return "Starting…"
-        default: return ""
         }
     }
 }
